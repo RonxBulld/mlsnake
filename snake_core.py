@@ -253,6 +253,7 @@ def grid_to_state(grid: np.ndarray) -> Tuple[List[Tuple[int, int]], Tuple[int, i
         2. 再放置食物
         3. 最后放置蛇头（覆盖蛇身或食物）
 
+        蛇身按照从蛇头到蛇尾的逻辑顺序返回。
         如果蛇头和食物重合，蛇头会覆盖食物，在网格中显示为蛇头。
         这种情况下，我们无法从网格中恢复食物的位置。
     """
@@ -265,18 +266,54 @@ def grid_to_state(grid: np.ndarray) -> Tuple[List[Tuple[int, int]], Tuple[int, i
         raise ValueError(f"grid必须是二维数组，得到{grid.ndim}维")
 
     height, width = grid.shape
-    snake_body = []
+    snake_body_positions = []
     snake_head = None
     food = None
 
+    # 首先收集所有位置
     for y in range(height):
         for x in range(width):
             if grid[y, x] == GameState.SNAKE_BODY.value:
-                snake_body.append((x, y))
+                snake_body_positions.append((x, y))
             elif grid[y, x] == GameState.SNAKE_HEAD.value:
                 snake_head = (x, y)
             elif grid[y, x] == GameState.FOOD.value:
                 food = (x, y)
+
+    # 重建蛇身的正确逻辑顺序
+    snake_body = []
+    if snake_head is not None and snake_body_positions:
+        # 从蛇头开始，沿着蛇身追踪
+        # 蛇身应该形成连续的路径
+        current_positions = set(snake_body_positions)
+        ordered_body = []
+
+        # 从蛇头开始，寻找相邻的蛇身段
+        current = snake_head
+        visited = set([current])
+
+        # 尝试4个方向
+        directions = [(-1, 0), (1, 0), (0, -1), (0, 1)]  # 左、右、上、下
+
+        while current_positions:
+            found_next = False
+            for dx, dy in directions:
+                next_pos = (current[0] + dx, current[1] + dy)
+                if next_pos in current_positions and next_pos not in visited:
+                    ordered_body.append(next_pos)
+                    visited.add(next_pos)
+                    current_positions.remove(next_pos)
+                    current = next_pos
+                    found_next = True
+                    break
+
+            if not found_next:
+                # 如果没有找到下一个，说明蛇身可能有分支或不连续
+                # 简单地添加剩余的位置（按照原始顺序）
+                ordered_body.extend(sorted(current_positions))
+                break
+
+        snake_body = ordered_body
 
     # 注意：如果蛇头覆盖了食物，我们无法从网格中恢复食物位置
     # 这种情况下返回None表示需要外部重新生成食物

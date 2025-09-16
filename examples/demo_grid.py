@@ -37,7 +37,7 @@ def demo_basic_grid():
     print("=== 二维数组功能演示 ===")
 
     # 创建初始网格状态
-    grid = create_initial_state(width=8, height=6, return_grid=True)
+    grid = create_initial_state(width=8, height=6)
     print_grid(grid, "初始游戏状态")
 
     # 显示网格信息
@@ -68,19 +68,13 @@ def demo_gameplay():
     current_direction = 'right'
 
     for i, action in enumerate(actions):
-        # 转换回字典状态执行游戏逻辑
-        snake_body, snake_head, food = grid_to_state(grid)
-
         # 执行游戏步骤
         new_grid, game_over, reason = snake_game_step(
-            width=width, height=height,
-            steps=i, score=0,
-            snake_body=snake_body,
-            snake_head=snake_head,
+            grid=grid,
             direction=current_direction,
-            food=food,
             action=action,
-            return_grid=True
+            steps=i,
+            score=0
         )
 
         # 更新方向
