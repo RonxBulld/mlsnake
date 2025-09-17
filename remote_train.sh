@@ -21,6 +21,10 @@
 DEFAULT_USER="root"
 DEFAULT_SHUTDOWN="yes"
 
+# 远程服务器环境变量
+REMOTE_PATH="/root/miniconda3/bin:/usr/local/bin:/root/miniconda3/bin:/usr/local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+REMOTE_PYTHONPATH="\$PYTHONPATH"
+
 # 颜色输出
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -53,7 +57,7 @@ shutdown_remote_server() {
         sleep 3
 
         # 发送关机命令
-        if ssh -p "$PORT" "$USER@$HOST" "sudo shutdown -h now" 2>/dev/null; then
+        if ssh -p "$PORT" "$USER@$HOST" "export PATH=$REMOTE_PATH && shutdown -h now" 2>/dev/null; then
             print_success "已发送关机命令到远程服务器"
         else
             print_warning "关机命令发送失败，请手动关闭服务器"
@@ -217,7 +221,7 @@ print_success "SSH连接检查通过"
 print_info "使用rsync同步文件到远程服务器..."
 
 # 创建远程工作目录
-if ! ssh -p "$PORT" "$USER@$HOST" "mkdir -p $REMOTE_WORKSPACE" 2>/dev/null; then
+if ! ssh -p "$PORT" "$USER@$HOST" "export PATH=$REMOTE_PATH && mkdir -p $REMOTE_WORKSPACE" 2>/dev/null; then
     print_error "无法创建远程工作目录: $REMOTE_WORKSPACE"
     exit 1
 fi
@@ -227,16 +231,16 @@ print_info "正在同步代码文件..."
 if ! rsync -avz --delete --exclude='.git/' --exclude='__pycache__/' --exclude='*.pyc' --exclude='*.pth' --exclude='*.log' \
      -e "ssh -p $PORT -o StrictHostKeyChecking=no" "$LOCAL_DIR/" "$USER@$HOST:$REMOTE_WORKSPACE/"; then
     print_error "rsync同步失败！"
-    ssh -p "$PORT" "$USER@$HOST" "rm -rf $REMOTE_WORKSPACE" 2>/dev/null || true
+    ssh -p "$PORT" "$USER@$HOST" "export PATH=$REMOTE_PATH && rm -rf $REMOTE_WORKSPACE" 2>/dev/null || true
     exit 1
 fi
 print_success "代码文件同步成功"
 
 # 处理models目录：确保远程models目录存在，并同步本地models文件
 print_info "检查远程models目录..."
-if ! ssh -p "$PORT" "$USER@$HOST" "test -d $REMOTE_MODELS_DIR" 2>/dev/null; then
+if ! ssh -p "$PORT" "$USER@$HOST" "export PATH=$REMOTE_PATH && test -d $REMOTE_MODELS_DIR" 2>/dev/null; then
     print_info "远程models目录不存在，创建中..."
-    if ! ssh -p "$PORT" "$USER@$HOST" "mkdir -p $REMOTE_MODELS_DIR" 2>/dev/null; then
+    if ! ssh -p "$PORT" "$USER@$HOST" "export PATH=$REMOTE_PATH && mkdir -p $REMOTE_MODELS_DIR" 2>/dev/null; then
         print_error "无法创建远程models目录: $REMOTE_MODELS_DIR"
         exit 1
     fi
@@ -280,7 +284,7 @@ cleanup() {
         fi
 
         # 同步models目录的结果
-        if ssh -p "$PORT" "$USER@$HOST" "test -d $REMOTE_MODELS_DIR" 2>/dev/null; then
+        if ssh -p "$PORT" "$USER@$HOST" "export PATH=$REMOTE_PATH && test -d $REMOTE_MODELS_DIR" 2>/dev/null; then
             print_info "同步models结果..."
             if ! rsync -avz -e "ssh -p $PORT -o StrictHostKeyChecking=no" \
                  "$USER@$HOST:$REMOTE_MODELS_DIR/" "$LOCAL_DIR/models/"; then
@@ -294,24 +298,41 @@ cleanup() {
     # 删除远程工作目录
     if [[ -n "$PORT" && -n "$USER" && -n "$HOST" && -n "$REMOTE_WORKSPACE" ]]; then
         print_info "删除远程工作目录..."
-        ssh -p "$PORT" "$USER@$HOST" "rm -rf $REMOTE_WORKSPACE" 2>/dev/null || print_warning "删除远程工作目录失败"
+        ssh -p "$PORT" "$USER@$HOST" "export PATH=$REMOTE_PATH && rm -rf $REMOTE_WORKSPACE" 2>/dev/null || print_warning "删除远程工作目录失败"
     fi
 
     print_success "清理完成"
 }
 
+# 安装Python依赖
+print_info "检查并安装Python依赖..."
+if ssh -p "$PORT" "$USER@$HOST" "export PATH=$REMOTE_PATH && test -f $REMOTE_WORKSPACE/requirements.txt" 2>/dev/null; then
+    print_info "检测到requirements.txt文件，开始安装依赖..."
+
+    # 安装依赖
+    print_info "正在安装requirements.txt中的依赖..."
+    if ssh -p "$PORT" "$USER@$HOST" "export PATH=$REMOTE_PATH && cd $REMOTE_WORKSPACE && python3 -m pip install -r requirements.txt"; then
+        print_success "Python依赖安装成功"
+    else
+        print_error "Python依赖安装失败，请检查requirements.txt文件或网络连接"
+        exit 1
+    fi
+else
+    print_info "未检测到requirements.txt文件，跳过依赖安装"
+fi
+
 # 设置退出时的清理
 trap cleanup EXIT
 
 # 检查并添加默认的model_path参数
-if [[ "$COMMAND" != *"--model_path"* ]]; then
+if [[ "$COMMAND" != *"--model-path"* ]]; then
     print_info "添加默认模型路径参数..."
-    COMMAND="$COMMAND --model_path /root/autodl-tmp/models/snake_model.pth"
+    COMMAND="$COMMAND --model-path /root/autodl-tmp/models/snake_model.pth"
 fi
 
 # 在远程服务器上执行训练
 print_info "开始执行训练..."
-REMOTE_COMMAND="cd $REMOTE_WORKSPACE && export PATH=/root/miniconda3/bin:/usr/local/bin:/root/miniconda3/bin:/usr/local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin && export PYTHONPATH=$REMOTE_WORKSPACE:\$PYTHONPATH && $COMMAND"
+REMOTE_COMMAND="cd $REMOTE_WORKSPACE && export PATH=$REMOTE_PATH && export PYTHONPATH=$REMOTE_WORKSPACE:$REMOTE_PYTHONPATH && $COMMAND"
 
 # 显示将要执行的命令
 print_info "执行命令: $REMOTE_COMMAND"
