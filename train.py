@@ -388,56 +388,7 @@ def run_training(config: dict, args):
     print(f"  - 训练时长: {results['training_time']/3600:.2f}小时")
 
 
-from ai_agent.dqn_agent import DQNAgent
-from ai_agent.cnn_network import create_snake_cnn
-
-def load_agent_from_checkpoint(checkpoint_path: str, config: dict) -> DQNAgent:
-    """
-    从检查点文件加载DQN代理
-
-    Args:
-        checkpoint_path: 检查点文件路径
-        config: 配置字典
-
-    Returns:
-        加载的DQN代理
-    """
-
-    # 创建网络
-    network = create_snake_cnn(
-        input_height=config['env']['height'],
-        input_width=config['env']['width'],
-        num_actions=3,  # 3个动作：左转、右转、直行
-        use_dueling=config['network'].get('use_dueling', False)
-    )
-
-    # 创建代理
-    agent = DQNAgent(
-        network=network,
-        state_shape=(config['env']['height'], config['env']['width']),
-        num_actions=3,
-        memory_size=config['dqn']['memory_size'],
-        batch_size=config['dqn']['batch_size'],
-        gamma=config['dqn']['gamma'],
-        learning_rate=config['dqn']['learning_rate'],
-        epsilon_start=config['dqn']['epsilon_start'],
-        epsilon_end=config['dqn']['epsilon_end'],
-        epsilon_decay=config['dqn']['epsilon_decay'],
-        use_double_dqn=config['dqn']['use_double_dqn'],
-        device=config['device']
-    )
-
-    # 加载模型状态
-    checkpoint = torch.load(checkpoint_path, map_location=config['device'])
-    agent.policy_net.load_state_dict(checkpoint['model_state_dict'])
-    agent.target_net.load_state_dict(checkpoint['model_state_dict'])
-
-    # 设置为评估模式
-    agent.policy_net.eval()
-    agent.target_net.eval()
-
-    print(f"✅ 已从 {checkpoint_path} 加载模型")
-    return agent
+from ai_agent.dqn_agent import DQNAgent, load_agent_from_checkpoint
 
 
 def run_evaluation(config: dict, args):

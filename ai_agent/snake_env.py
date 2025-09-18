@@ -13,7 +13,7 @@ import cv2
 
 from snake_core import (
     create_initial_state, snake_game_step, generate_random_food,
-    GameState, GameStateTuple
+    GameState, GameStateTuple, state_to_grid, grid_to_state
 )
 from .reward_function import create_reward_function
 from .state_preprocessing import create_preprocessor
@@ -248,7 +248,6 @@ class SnakeEnv(gym.Env):
             return None
 
         # 将游戏状态转换为网格用于渲染
-        from snake_core import state_to_grid
         grid = state_to_grid(self.width, self.height, self.game_state.snake_body,
                            self.game_state.snake_head, self.game_state.food)
 
@@ -309,17 +308,19 @@ class SnakeEnv(gym.Env):
         Returns:
             状态信息字典
         """
-        snake_body, snake_head, food = grid_to_state(self.grid_state)
+        # 将当前游戏状态转换为网格表示
+        grid = state_to_grid(self.width, self.height, self.game_state.snake_body,
+                           self.game_state.snake_head, self.game_state.food)
 
         return {
-            'grid': self.grid_state.copy(),
-            'snake_head': snake_head,
-            'snake_body': snake_body,
-            'food': food,
+            'grid': grid,
+            'snake_head': self.game_state.snake_head,
+            'snake_body': self.game_state.snake_body,
+            'food': self.game_state.food,
             'direction': self.direction,
             'score': self.score,
             'step': self.current_step,
-            'snake_length': len(snake_body) + 1,
+            'snake_length': len(self.game_state.snake_body),
             'last_food_steps': self.last_food_steps,
             'total_reward': self.total_reward
         }
@@ -395,8 +396,12 @@ class SnakeEnvPixel(gym.Env):
         """重置环境"""
         obs, info = self.base_env.reset(seed=seed, options=options)
 
+        # 获取基础环境的网格状态
+        grid = state_to_grid(self.width, self.height, self.base_env.game_state.snake_body,
+                           self.base_env.game_state.snake_head, self.base_env.game_state.food)
+
         # 转换为像素图像
-        pixel_obs = self._grid_to_pixels(self.base_env.grid_state)
+        pixel_obs = self._grid_to_pixels(grid)
 
         return pixel_obs, info
 
@@ -404,8 +409,12 @@ class SnakeEnvPixel(gym.Env):
         """执行动作"""
         obs, reward, terminated, truncated, info = self.base_env.step(action)
 
+        # 获取基础环境的网格状态
+        grid = state_to_grid(self.width, self.height, self.base_env.game_state.snake_body,
+                           self.base_env.game_state.snake_head, self.base_env.game_state.food)
+
         # 转换为像素图像
-        pixel_obs = self._grid_to_pixels(self.base_env.grid_state)
+        pixel_obs = self._grid_to_pixels(grid)
 
         return pixel_obs, reward, terminated, truncated, info
 
