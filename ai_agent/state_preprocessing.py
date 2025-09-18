@@ -2,7 +2,8 @@
 状态预处理模块 - 将游戏状态转换为神经网络输入
 
 该模块提供多种状态预处理方法，将贪吃蛇游戏的原始状态
-转换为适合CNN网络输入的格式。
+转换为适合CNN网络输入的格式。所有预处理器输出都已归一化
+到[0,1]范围，以确保数值稳定性和训练效果。
 """
 
 import numpy as np
@@ -55,13 +56,14 @@ class BasicGridPreprocessor(StatePreprocessor):
     """
     基础网格预处理器
 
-    将游戏状态转换为二维网格格式：
-    - 0: 空地
-    - 1: 蛇身
-    - 2: 蛇头
-    - 3: 食物
+    将游戏状态转换为二维网格格式（已归一化）：
+    - 0.0: 空地
+    - 0.33: 蛇身
+    - 0.67: 蛇头
+    - 1.0: 食物
 
     输出形状: (1, height, width)
+    输出范围: [0.0, 1.0]
     """
 
     def __init__(self, width: int, height: int):
@@ -78,12 +80,12 @@ class BasicGridPreprocessor(StatePreprocessor):
                 - 'food': 食物坐标
 
         Returns:
-            二维网格张量，形状 (height, width)
-            值编码:
-            0: 空地
-            1: 蛇身
-            2: 蛇头
-            3: 食物
+            二维网格张量，形状 (height, width)，已归一化到[0,1]范围
+            值编码（归一化后）:
+            0.0: 空地
+            0.33: 蛇身
+            0.67: 蛇头
+            1.0: 食物
         """
         # 创建网格
         grid = np.zeros((self.height, self.width), dtype=np.float32)
@@ -125,7 +127,8 @@ class BasicGridPreprocessor(StatePreprocessor):
             if 0 <= x < self.width and 0 <= y < self.height:
                 grid[y, x] = 2.0  # 蛇头
 
-        return torch.FloatTensor(grid)
+        # 归一化：将0,1,2,3映射到[0,1]范围
+        return torch.FloatTensor(grid) / 3.0
 
     def get_output_shape(self) -> Tuple[int, ...]:
         return (self.height, self.width)
@@ -133,15 +136,16 @@ class BasicGridPreprocessor(StatePreprocessor):
 
 class DistanceBasedPreprocessor(StatePreprocessor):
     """
-    基于距离的预处理器
+    基于距离的预处理器（已归一化）
 
-    每个位置的值表示到蛇头的曼哈顿距离（归一化）：
+    每个位置的值表示到蛇头的曼哈顿距离，已映射到[0,1]范围：
     - 蛇头: 0.0
-    - 蛇身: 负值（表示身体各部分）
-    - 食物: 到蛇头的距离
-    - 空地: 到蛇头的距离
+    - 蛇身: 0.0-0.25（越靠近尾部值越小）
+    - 食物: 到蛇头的距离（0.5-1.0范围）
+    - 空地: 到蛇头的距离（0.5-1.0范围）
 
     输出形状: (2, height, width)
+    输出范围: [0.0, 1.0]
     通道0: 到蛇头的距离
     通道1: 到食物的距离
     """
@@ -158,7 +162,7 @@ class DistanceBasedPreprocessor(StatePreprocessor):
             state: 游戏状态字典
 
         Returns:
-            距离张量，形状 (2, height, width)
+            距离张量，形状 (2, height, width)，已归一化到[0,1]范围
         """
         snake_body = state.get('snake_body', [])
         snake_head = state.get('snake_head')
@@ -208,7 +212,8 @@ class DistanceBasedPreprocessor(StatePreprocessor):
             if 0 <= fx < self.width and 0 <= fy < self.height:
                 channels[1, fy, fx] = -1.0
 
-        return torch.FloatTensor(channels)
+        # 归一化：将[-1,1]范围映射到[0,1]范围
+        return (torch.FloatTensor(channels) + 1.0) / 2.0
 
     def get_output_shape(self) -> Tuple[int, ...]:
         return (2, self.height, self.width)
@@ -216,15 +221,23 @@ class DistanceBasedPreprocessor(StatePreprocessor):
 
 class VisionBasedPreprocessor(StatePreprocessor):
     """
-    基于视野的预处理器
+    基于视野的预处理器（已归一化）
 
-    从蛇头的视角创建局部视野，类似于蛇的"视野"：
+    从蛇头的视角创建局部视野，类似于蛇的"视野"，已归一化到[0,1]范围：
+    - 0.0: 墙壁/边界外
+    - 0.25: 空地
+    - 0.5: 蛇身
+    - 0.75: 蛇头
+    - 1.0: 食物
+
+    通道说明:
     - 通道0: 前方视野 (3x3区域)
     - 通道1: 左侧视野
     - 通道2: 右侧视野
     - 通道3: 整体地图缩小版
 
     输出形状: (4, vision_size, vision_size)
+    输出范围: [0.0, 1.0]
     """
 
     def __init__(self, width: int, height: int, vision_size: int = 7):
@@ -240,7 +253,7 @@ class VisionBasedPreprocessor(StatePreprocessor):
             state: 游戏状态字典，必须包含 'direction'
 
         Returns:
-            视野张量
+            视野张量，已归一化到[0,1]范围
         """
         snake_body = state.get('snake_body', [])
         snake_head = state.get('snake_head')
@@ -309,10 +322,11 @@ class VisionBasedPreprocessor(StatePreprocessor):
         # 通道3: 整体地图缩小版
         channels[3] = self._create_mini_map(full_grid, self.vision_size)
 
-        return torch.FloatTensor(channels)
+        # 归一化：将[-1,3]范围映射到[0,1]范围
+        return (torch.FloatTensor(channels) + 1.0) / 4.0
 
     def _extract_vision(self, grid: np.ndarray, hx: int, hy: int,
-                       direction: 'Point', vision_size: int) -> np.ndarray:
+                       direction: Union['Point', Tuple[int, int]], vision_size: int) -> np.ndarray:
         """提取蛇头朝向特定方向的视野区域
 
         从蛇头位置出发，按照指定的朝向提取一个视野范围内的网格信息。
@@ -321,7 +335,7 @@ class VisionBasedPreprocessor(StatePreprocessor):
         Args:
             grid: 完整的游戏网格
             hx, hy: 蛇头在世界坐标中的位置
-            direction: 蛇头的朝向向量（Point对象）
+            direction: 蛇头的朝向向量（Point对象或(x,y)元组）
             vision_size: 视野的大小（奇数，如7x7）
 
         Returns:
@@ -334,8 +348,14 @@ class VisionBasedPreprocessor(StatePreprocessor):
         for dy in range(-half, half + 1):
             for dx in range(-half, half + 1):
                 # 计算世界坐标：通过旋转矩阵变换将局部视野坐标转换为世界坐标
-                wx = hx + dx * direction.x + dy * direction.y
-                wy = hy + dx * direction.y + dy * direction.x
+                # 支持Point对象和元组格式
+                if hasattr(direction, 'x') and hasattr(direction, 'y'):
+                    dir_x, dir_y = direction.x, direction.y
+                else:
+                    dir_x, dir_y = direction
+
+                wx = hx + dx * dir_x + dy * dir_y
+                wy = hy + dx * dir_y + dy * dir_x
 
                 # 检查边界
                 if 0 <= wx < self.width and 0 <= wy < self.height:
