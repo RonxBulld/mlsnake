@@ -62,8 +62,7 @@ def test_dqn_integration():
             algorithm='dqn',
             width=10,
             height=10,
-            max_episodes=2,  # 只测试2轮
-            save_freq=10
+            max_episodes=2  # 只测试2轮
         )
         print("✅ 高级训练管理器创建成功")
     except Exception as e:

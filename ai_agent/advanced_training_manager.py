@@ -38,16 +38,13 @@ class AdvancedTrainingManager:
         height: int = 20,
         max_episodes: int = 10000,
         max_steps_per_episode: int = 1000,
-        save_freq: int = 500,
         eval_freq: int = 100,
         eval_episodes: int = 10,
         reward_type: str = 'simplified',
         reward_config: Optional[Dict[str, Any]] = None,
         preprocessor_type: str = 'basic',
         device: str = 'auto',
-        save_dir: str = './checkpoints',
         log_dir: str = './logs',
-        resume_from: Optional[str] = None,
         **algorithm_kwargs
     ):
         """
@@ -59,16 +56,13 @@ class AdvancedTrainingManager:
             height: 游戏区域高度
             max_episodes: 最大训练轮数
             max_steps_per_episode: 每轮最大步数
-            save_freq: 模型保存频率
             eval_freq: 评估频率
             eval_episodes: 评估时测试的轮数
             reward_type: 奖励函数类型 ('simplified')
             reward_config: 奖励函数配置参数
             preprocessor_type: 状态预处理器类型 ('basic', 'distance', 'vision')
             device: 计算设备
-            save_dir: 模型保存目录
             log_dir: 日志目录
-            resume_from: 检查点文件路径，用于恢复训练 (可选)
             **algorithm_kwargs: DQN算法参数
         """
         self.algorithm = algorithm
@@ -76,15 +70,12 @@ class AdvancedTrainingManager:
         self.height = height
         self.max_episodes = max_episodes
         self.max_steps_per_episode = max_steps_per_episode
-        self.save_freq = save_freq
         self.eval_freq = eval_freq
         self.eval_episodes = eval_episodes
         self.device = device
 
         # 创建目录
-        self.save_dir = save_dir
         self.log_dir = log_dir
-        os.makedirs(save_dir, exist_ok=True)
         os.makedirs(log_dir, exist_ok=True)
 
         # 创建Snake环境（使用标准Gymnasium接口）
@@ -136,10 +127,6 @@ class AdvancedTrainingManager:
         self.current_episode = 0
         self.total_steps = 0
         self.start_time = None
-
-        # 检查点恢复
-        if resume_from:
-            self._load_checkpoint_for_resume(resume_from)
 
     def _create_agent(self, algorithm: str, kwargs: Dict[str, Any]):
         """创建DQN代理"""
@@ -244,15 +231,6 @@ class AdvancedTrainingManager:
                 print(f"🔍 评估结果 | 平均分数: {eval_stats['mean_score']:4.1f} | "
                       f"最高分数: {eval_stats['max_score']} | "
                       f"评估轮数: {self.eval_episodes}")
-
-            # 定期保存模型
-            if episode % self.save_freq == 0 and episode > 0:
-                self.save_checkpoint(f"{self.algorithm}_episode_{episode}")
-
-        # 保存最终模型和统计
-        self.save_checkpoint(f"{self.algorithm}_final")
-        self.save_training_stats()
-
         training_time = time.time() - self.start_time
         print(f"\n✅ 训练完成！总时间: {training_time:.2f}秒")
         print(f"   平均分数: {np.mean(self.training_stats['scores']):.2f}")
@@ -401,11 +379,6 @@ class AdvancedTrainingManager:
 
 
 
-    def save_training_stats(self):
-        """保存训练统计"""
-        stats_path = os.path.join(self.log_dir, f"{self.algorithm}_training_stats.json")
-        with open(stats_path, 'w') as f:
-            json.dump(self.training_stats, f, indent=2)
 
     def get_training_summary(self) -> Dict[str, Any]:
         """获取训练总结"""

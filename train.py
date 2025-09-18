@@ -8,7 +8,6 @@
 核心特性：
 - 🏗️ 模块化架构：专注于DQN算法的高效训练
 - 📊 完整评估系统：自动性能测试和可视化报告
-- 🔄 检查点管理：训练中断恢复和模型版本控制
 - 🎮 可视化训练：实时渲染和录制训练过程
 - ⚙️ 灵活配置：预定义配置 + 自定义参数覆盖
 - 🎨 多种奖励函数：基础/高级奖励设计
@@ -51,11 +50,7 @@ python3 train.py --config basic --max-episodes 2000 --width 15 --height 15
 # 🎮 启用可视化训练过程
 python3 train.py --config debug --render --experiment-name visual_training
 
-# 🔄 从检查点恢复训练
-python3 train.py --config high_performance --resume-from ./experiments/my_exp/checkpoints/model_1000.pth
 
-# 💾 指定自定义模型保存路径
-python3 train.py --config basic --model-path ./my_models --experiment-name custom_path_test
 
 ================ 模型评估 ================
 
@@ -97,7 +92,6 @@ python3 train.py --config debug --experiment-name minimal_test
 • --max-episodes: 训练轮数（默认根据配置）
 • --width/--height: 游戏网格尺寸（默认20x20）
 • --experiment-name: 实验名称，用于组织输出文件
-• --model-path: 自定义模型保存路径（覆盖默认checkpoints目录）
 • --eval-only: 仅评估模式，不进行训练
 • --render: 显示训练过程可视化
 • --verbose/-v: 启用详细输出
@@ -135,7 +129,6 @@ python3 train.py --config debug --experiment-name minimal_test
 • 研究使用high_performance获得高质量结果
 • 总是设置experiment-name来组织实验
 • 使用--seed保证实验可重现
-• 定期备份重要实验的checkpoints目录
 • 训练时间：快速配置5-15分钟，高性能配置2-8小时，优化配置1-4小时
 
 """
@@ -176,11 +169,6 @@ def parse_args():
     parser.add_argument('--height', type=int,
                        help='覆盖配置中的游戏高度')
 
-    parser.add_argument('--resume-from', type=str,
-                       help='从指定检查点恢复训练')
-
-    parser.add_argument('--model-path', type=str,
-                       help='自定义模型保存路径（覆盖默认checkpoints目录）')
 
     parser.add_argument('--eval-only', action='store_true',
                        help='只进行评估，不训练')
@@ -220,7 +208,6 @@ def setup_experiment_dirs(config: dict, experiment_name: str) -> dict:
     base_dir.mkdir(parents=True, exist_ok=True)
 
     # 更新目录配置
-    config['dirs']['save_dir'] = str(base_dir / 'checkpoints')
     config['dirs']['log_dir'] = str(base_dir / 'logs')
     config['dirs']['eval_dir'] = str(base_dir / 'evaluation')
 
@@ -274,8 +261,6 @@ def main():
         config['env']['width'] = args.width
     if args.height:
         config['env']['height'] = args.height
-    if args.resume_from:
-        config['training']['resume_from'] = args.resume_from
     # 固定使用DQN算法
     config['algorithm'] = 'dqn'
 
@@ -320,16 +305,13 @@ def run_training(config: dict, args):
         height=config['env']['height'],
         max_episodes=config['training']['max_episodes'],
         max_steps_per_episode=config['training']['max_steps_per_episode'],
-        save_freq=config['training']['save_freq'],
         eval_freq=config['training']['eval_freq'],
         eval_episodes=config['training']['eval_episodes'],
         reward_type=config['reward']['type'],
         reward_config=config['reward']['config'],
         preprocessor_type=config['preprocessor']['type'],
         device=config['device'],
-        save_dir=config['dirs']['save_dir'],
         log_dir=config['dirs']['log_dir'],
-        resume_from=config['training']['resume_from'],
         **config['dqn']  # DQN算法参数
     )
 

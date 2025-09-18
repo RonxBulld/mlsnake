@@ -26,10 +26,8 @@ TRAINING_CONFIG = {
         'max_episodes': 10000,
         'max_steps_per_episode': 1000,
         'update_target_freq': 1000,
-        'save_freq': 500,
         'eval_freq': 100,
         'eval_episodes': 20,
-        'resume_from': None,
     },
 
     # DQN参数
@@ -57,7 +55,6 @@ TRAINING_CONFIG = {
 
     # 目录设置
     'dirs': {
-        'save_dir': './checkpoints',
         'log_dir': './logs',
         'eval_dir': './evaluation',
     },
