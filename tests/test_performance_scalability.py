@@ -22,13 +22,13 @@ def test_size_performance():
 
             # 测试单步执行
             start = time.time()
-            new_state, game_over, reason = snake_game_step(**state, action='straight')
+            new_state, game_over, reason = snake_game_step(state, width, height, 'right', 'straight')
             step_time = time.time() - start
 
             # 测试网格转换
             start = time.time()
-            grid = state_to_grid(width, height, state['snake_body'],
-                               state['snake_head'], state['food'])
+            grid = state_to_grid(width, height, [(p.x, p.y) for p in state.snake_body],
+                               (state.head.x, state.head.y), (state.food.x, state.food.y) if state.food else None)
             convert_time = time.time() - start
 
             print(f"尺寸 {width}x{height}: 初始化={init_time:.4f}s, 单步={step_time:.4f}s, 转换={convert_time:.4f}s")
@@ -51,7 +51,7 @@ def test_scalability():
         try:
             start = time.time()
             state = create_initial_state(size, size)
-            new_state, _, _ = snake_game_step(**state, action='straight')
+            new_state, _, _ = snake_game_step(state, size, size, 'right', 'straight')
             elapsed = time.time() - start
             times.append(elapsed)
             print(f"尺寸 {size}x{size}: {elapsed:.4f}s")

@@ -3,6 +3,10 @@
 验证游戏在各种极端情况下的鲁棒性
 """
 
+import sys
+import os
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
 from snake_core import (
     snake_game_step,
     create_initial_state,
@@ -11,6 +15,8 @@ from snake_core import (
     check_collision,
     generate_random_food
 )
+import sys
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from test_utils import test_fmt, state_builder
 
 
@@ -35,25 +41,27 @@ def test_extreme_grid_sizes():
 
             # 测试创建初始状态
             state = create_initial_state(width, height)
-            print(f"✅ 初始状态创建成功")
+            print(f"✅ 初始状态创建成功，蛇身长度: {len(state.snake_body)}")
 
-            # 测试状态到网格的转换
-            grid = state_to_grid(width, height, state['snake_body'],
-                               state['snake_head'], state['food'])
-            print(f"✅ 网格转换成功，尺寸: {grid.shape}")
+            # 创建对应的网格表示
+            grid = state_to_grid(width, height, state.snake_body, state.head, state.food)
+            print(f"✅ 网格创建成功，网格尺寸: {grid.shape}")
 
-            # 测试网格到状态的转换
-            recovered_body, recovered_head, recovered_food = grid_to_state(grid)
-            print(f"✅ 状态恢复成功")
+            # 从网格中提取状态信息
+            snake_body, snake_head, food = grid_to_state(grid)
+            print(f"✅ 从网格提取状态成功")
 
-            # 验证转换的一致性
-            if (recovered_head == state['snake_head'] and
-                set(recovered_body) == set(state['snake_body']) and
-                recovered_food == state['food']):
-                print(f"✅ 转换一致性验证通过")
+            # 重新创建网格（测试转换一致性）
+            recreated_grid = state_to_grid(width, height, snake_body, snake_head, food)
+            print(f"✅ 重新创建网格成功，尺寸: {recreated_grid.shape}")
+
+            # 验证网格一致性
+            if (recreated_grid.shape == grid.shape and
+                (recreated_grid == grid).all()):
+                print(f"✅ 网格转换一致性验证通过")
                 success_count += 1
             else:
-                print(f"❌ 转换一致性验证失败")
+                print(f"❌ 网格转换一致性验证失败")
 
         except MemoryError:
             print(f"⚠️  内存不足，跳过尺寸 {width}x{height}")
@@ -184,9 +192,13 @@ def test_extreme_food_scenarios():
                     )
 
                     # 执行游戏步骤
-                    # 将字典状态转换为网格
-                    grid = state_to_grid(state['width'], state['height'], state['snake_body'], state['snake_head'], state['food'])
-                    new_grid, game_over, reason = snake_game_step(grid, state['direction'], 'straight')
+                    # 创建GameStateTuple
+                    from snake_core import GameStateTuple, Point
+                    game_state = GameStateTuple(
+                        snake_body=[Point(x, y) for x, y in state['snake_body']],
+                        food=Point(*state['food']) if state['food'] else None
+                    )
+                    new_state, game_over, reason = snake_game_step(game_state, state['width'], state['height'], state['direction'], 'straight')
 
                     if case['expected_multiple_food']:
                         # 对于多个食物，我们只是验证游戏不会崩溃
@@ -201,14 +213,17 @@ def test_extreme_food_scenarios():
                 )
 
                 # 执行游戏步骤
-                # 将字典状态转换为网格
-                grid = state_to_grid(state['width'], state['height'], state['snake_body'], state['snake_head'], state['food'])
-                new_grid, game_over, reason = snake_game_step(grid, state['direction'], 'straight')
+                # 创建GameStateTuple
+                from snake_core import GameStateTuple, Point
+                game_state = GameStateTuple(
+                    snake_body=[Point(x, y) for x, y in state['snake_body']],
+                    food=Point(*state['food']) if state['food'] else None
+                )
+                new_state, game_over, reason = snake_game_step(game_state, state['width'], state['height'], state['direction'], 'straight')
 
-                # 检查是否吃到食物（通过网格变化判断）
+                # 检查是否吃到食物（通过状态变化判断）
                 old_snake_length = len(state['snake_body']) + 1
-                new_snake_body, new_snake_head, new_food = grid_to_state(new_grid)
-                new_snake_length = len(new_snake_body) + 1
+                new_snake_length = len(new_state.snake_body)
                 food_eaten = new_snake_length > old_snake_length
 
                 if food_eaten == case['expected_eat_immediately']:
@@ -261,9 +276,13 @@ def test_extreme_timing_scenarios():
             )
 
             # 执行游戏步骤
-            # 将字典状态转换为网格
-            grid = state_to_grid(state['width'], state['height'], state['snake_body'], state['snake_head'], state['food'])
-            new_grid, game_over, reason = snake_game_step(grid, state['direction'], 'straight',
+            # 创建GameStateTuple
+            from snake_core import GameStateTuple, Point
+            game_state = GameStateTuple(
+                snake_body=[Point(x, y) for x, y in state['snake_body']],
+                food=Point(*state['food']) if state['food'] else None
+            )
+            new_state, game_over, reason = snake_game_step(game_state, state['width'], state['height'], state['direction'], 'straight',
                                                           steps=state.get('steps', 0),
                                                           score=state.get('score', 0),
                                                           last_food_steps=state.get('last_food_steps', 0))
@@ -326,9 +345,13 @@ def test_extreme_collision_scenarios():
                 # 创建边界转向场景
                 state = state_builder.create_boundary_state('corner')
                 # 尝试在角落转向（应该失败）
-                # 将字典状态转换为网格
-                grid = state_to_grid(state['width'], state['height'], state['snake_body'], state['snake_head'], state['food'])
-                new_grid, game_over, reason = snake_game_step(grid, state['direction'], 'left')
+                # 创建GameStateTuple
+                from snake_core import GameStateTuple, Point
+                game_state = GameStateTuple(
+                    snake_body=[Point(x, y) for x, y in state['snake_body']],
+                    food=Point(*state['food']) if state['food'] else None
+                )
+                new_state, game_over, reason = snake_game_step(game_state, state['width'], state['height'], state['direction'], 'left')
                 collision_detected = game_over and reason == 'hit_wall'
             elif case.get('head_on_body'):
                 # 创建蛇头与蛇身重合的场景
@@ -337,9 +360,13 @@ def test_extreme_collision_scenarios():
                     snake_body=snake_body,
                     snake_head=(5, 5)  # 蛇头与蛇身第一个节点重合
                 )
-                # 将字典状态转换为网格
-                grid = state_to_grid(state['width'], state['height'], state['snake_body'], state['snake_head'], state['food'])
-                new_grid, game_over, reason = snake_game_step(grid, state['direction'], 'straight')
+                # 创建GameStateTuple
+                from snake_core import GameStateTuple, Point
+                game_state = GameStateTuple(
+                    snake_body=[Point(x, y) for x, y in state['snake_body']],
+                    food=Point(*state['food']) if state['food'] else None
+                )
+                new_state, game_over, reason = snake_game_step(game_state, state['width'], state['height'], state['direction'], 'straight')
                 collision_detected = game_over and reason == 'hit_self'
             else:
                 # 创建充满网格的蛇
@@ -356,9 +383,13 @@ def test_extreme_collision_scenarios():
                     snake_body=snake_body,
                     snake_head=(width//2, height//2)
                 )
-                # 将字典状态转换为网格
-                grid = state_to_grid(state['width'], state['height'], state['snake_body'], state['snake_head'], state['food'])
-                new_grid, game_over, reason = snake_game_step(grid, state['direction'], 'straight')
+                # 创建GameStateTuple
+                from snake_core import GameStateTuple, Point
+                game_state = GameStateTuple(
+                    snake_body=[Point(x, y) for x, y in state['snake_body']],
+                    food=Point(*state['food']) if state['food'] else None
+                )
+                new_state, game_over, reason = snake_game_step(game_state, state['width'], state['height'], state['direction'], 'straight')
                 collision_detected = game_over and reason == 'hit_self'
 
             if collision_detected == case['expected_collision']:

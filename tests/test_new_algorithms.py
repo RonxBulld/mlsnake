@@ -1,121 +1,119 @@
 #!/usr/bin/env python3
 """
-测试train.py中的新算法功能
+测试DQN算法集成
 
-验证Rainbow DQN和PPO算法是否正确集成到train.py中
+验证DQN算法是否正确集成到train.py中
 """
 
 import sys
 import os
 import subprocess
-import tempfile
-import json
 from pathlib import Path
 
 
-def test_algorithm_integration():
-    """测试算法集成"""
-    print("🧪 测试算法集成")
+def test_dqn_integration():
+    """测试DQN算法集成"""
+    print("🧪 测试DQN算法集成")
     print("=" * 50)
 
-    test_dir = Path("./test_output")
-    test_dir.mkdir(exist_ok=True)
-
-    # 测试1: 基础DQN（确保向后兼容）
-    print("\n📋 测试1: 基础DQN兼容性")
-    cmd1 = [
-        sys.executable, "train.py",
-        "--config", "debug",
-        "--algorithm", "dqn",
-        "--experiment-name", "test_dqn",
-        "--max-episodes", "2"
-    ]
+    # 测试1: 导入测试（验证文件可以正常导入）
+    print("\n📋 测试1: DQN代理文件导入测试")
 
     try:
-        result1 = subprocess.run(cmd1, cwd=os.path.dirname(__file__),
-                               capture_output=True, text=True, timeout=60)
-        if result1.returncode == 0:
-            print("✅ 基础DQN测试通过")
-        else:
-            print(f"❌ 基础DQN测试失败: {result1.stderr}")
-            return False
-    except subprocess.TimeoutExpired:
-        print("⏰ 基础DQN测试超时")
+        sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
+        from ai_agent.dqn_agent import DQNAgent
+        print("✅ DQN 代理导入成功")
+    except ImportError as e:
+        print(f"❌ DQN 代理导入失败: {e}")
         return False
 
-    # 测试2: Rainbow DQN
-    print("\n📋 测试2: Rainbow DQN")
-    cmd2 = [
-        sys.executable, "train.py",
-        "--config", "debug",
-        "--algorithm", "rainbow_dqn",
-        "--experiment-name", "test_rainbow",
-        "--max-episodes", "2"
-    ]
-
     try:
-        result2 = subprocess.run(cmd2, cwd=os.path.dirname(__file__),
-                               capture_output=True, text=True, timeout=60)
-        if result2.returncode == 0:
-            print("✅ Rainbow DQN测试通过")
-        else:
-            print(f"❌ Rainbow DQN测试失败: {result2.stderr}")
-            return False
-    except subprocess.TimeoutExpired:
-        print("⏰ Rainbow DQN测试超时")
+        from ai_agent.advanced_training_manager import AdvancedTrainingManager
+        print("✅ 高级训练管理器导入成功")
+    except ImportError as e:
+        print(f"❌ 高级训练管理器导入失败: {e}")
         return False
 
-    # 测试3: PPO
-    print("\n📋 测试3: PPO算法")
-    cmd3 = [
-        sys.executable, "train.py",
-        "--config", "debug",
-        "--algorithm", "ppo",
-        "--experiment-name", "test_ppo",
-        "--max-episodes", "2"
-    ]
+    # 测试2: 实例化测试（验证类可以正常实例化）
+    print("\n📋 测试2: 代理实例化测试")
 
     try:
-        result3 = subprocess.run(cmd3, cwd=os.path.dirname(__file__),
-                               capture_output=True, text=True, timeout=60)
-        if result3.returncode == 0:
-            print("✅ PPO测试通过")
-        else:
-            print(f"❌ PPO测试失败: {result3.stderr}")
-            return False
-    except subprocess.TimeoutExpired:
-        print("⏰ PPO测试超时")
-        return False
+        from ai_agent.cnn_network import create_snake_cnn
+        # 创建CNN网络
+        network = create_snake_cnn(10, 10, num_actions=3)
 
-    # 测试4: 配置验证
-    print("\n📋 测试4: 配置验证")
-    try:
-        from configs.training_configs import get_config
-        configs_to_test = ['rainbow_quick', 'ppo_quick', 'rainbow_full']
-
-        for config_name in configs_to_test:
-            config = get_config(config_name)
-            if 'algorithm' in config and config['algorithm'] in ['rainbow_dqn', 'ppo']:
-                print(f"✅ 配置 {config_name} 验证通过")
-            else:
-                print(f"❌ 配置 {config_name} 验证失败")
-                return False
+        # DQN 代理
+        dqn_agent = DQNAgent(
+            network=network,
+            state_shape=(10, 10),
+            num_actions=3,
+            memory_size=1000,
+            batch_size=32
+        )
+        print("✅ DQN 代理实例化成功")
     except Exception as e:
-        print(f"❌ 配置验证失败: {e}")
+        print(f"❌ DQN 代理实例化失败: {e}")
         return False
+
+    # 测试3: 训练管理器测试
+    print("\n📋 测试3: 高级训练管理器")
+    try:
+        manager = AdvancedTrainingManager(
+            algorithm='dqn',
+            width=10,
+            height=10,
+            max_episodes=2,  # 只测试2轮
+            save_freq=10
+        )
+        print("✅ 高级训练管理器创建成功")
+    except Exception as e:
+        print(f"❌ 高级训练管理器创建失败: {e}")
+        return False
+
+    print("\n🎉 DQN算法集成测试通过！")
+    return True
+
+
+def test_train_script():
+    """测试训练脚本"""
+    print("\n📋 测试4: 训练脚本测试")
+
+    # 测试训练脚本的基本功能
+    cmd = [
+        sys.executable, "train.py",
+        "--config", "debug",
+        "--experiment-name", "test_dqn_integration",
+        "--max-episodes", "1"
+    ]
+
+    try:
+        result = subprocess.run(cmd, cwd=os.path.dirname(os.path.dirname(__file__)),
+                              capture_output=True, text=True, timeout=120)
+
+        if result.returncode == 0:
+            print("✅ DQN训练脚本测试通过")
+            success = True
+        else:
+            print(f"❌ DQN训练脚本测试失败: {result.stderr}")
+            success = False
+    except subprocess.TimeoutExpired:
+        print("⏰ DQN训练脚本测试超时")
+        success = False
+    except Exception as e:
+        print(f"❌ DQN训练脚本测试异常: {e}")
+        success = False
 
     # 清理测试文件
     print("\n🧹 清理测试文件")
     import shutil
     experiments_dir = Path("./experiments")
     if experiments_dir.exists():
-        for test_exp in ["test_dqn", "test_rainbow", "test_ppo"]:
-            test_exp_dir = experiments_dir / test_exp
-            if test_exp_dir.exists():
-                shutil.rmtree(test_exp_dir)
-                print(f"   删除 {test_exp_dir}")
+        test_exp_dir = experiments_dir / "test_dqn_integration"
+        if test_exp_dir.exists():
+            shutil.rmtree(test_exp_dir)
+            print(f"   删除 {test_exp_dir}")
 
-    return True
+    return success
 
 
 def test_help_output():
@@ -124,11 +122,11 @@ def test_help_output():
     cmd = [sys.executable, "train.py", "--help"]
 
     try:
-        result = subprocess.run(cmd, cwd=os.path.dirname(__file__),
+        result = subprocess.run(cmd, cwd=os.path.dirname(os.path.dirname(__file__)),
                               capture_output=True, text=True)
 
-        if "rainbow_dqn" in result.stdout and "ppo" in result.stdout:
-            print("✅ 帮助信息包含新算法")
+        if "贪吃蛇AI训练脚本" in result.stdout and "config" in result.stdout:
+            print("✅ 帮助信息完整")
             return True
         else:
             print("❌ 帮助信息不完整")
@@ -140,7 +138,7 @@ def test_help_output():
 
 def main():
     """主测试函数"""
-    print("🧪 train.py 新算法集成测试")
+    print("🧪 DQN算法集成测试")
     print("=" * 60)
 
     # 检查必要的文件是否存在
@@ -148,8 +146,8 @@ def main():
         "train.py",
         "configs/training_configs.py",
         "ai_agent/advanced_training_manager.py",
-        "ai_agent/rainbow_dqn_agent.py",
-        "ai_agent/ppo_agent.py"
+        "ai_agent/dqn_agent.py",
+        "ai_agent/cnn_network.py"
     ]
 
     print("📁 检查必要文件...")
@@ -167,7 +165,10 @@ def main():
 
     # 运行集成测试
     print("\n🚀 运行集成测试...")
-    success = test_algorithm_integration()
+    success = test_dqn_integration()
+
+    if success:
+        success &= test_train_script()
 
     if success:
         success &= test_help_output()
@@ -175,12 +176,11 @@ def main():
     if success:
         print("\n" + "=" * 60)
         print("🎉 所有测试通过!")
-        print("✅ train.py 已成功集成 Rainbow DQN 和 PPO 算法")
+        print("✅ DQN算法已成功集成到train.py中")
         print("\n💡 使用方法:")
-        print("   python train.py --algorithm rainbow_dqn")
-        print("   python train.py --algorithm ppo")
-        print("   python train.py --config rainbow_quick")
-        print("   python train_examples.py  # 查看详细示例")
+        print("   python train.py --config debug  # 调试模式")
+        print("   python train.py --config quick_train  # 快速训练")
+        print("   python train.py --config high_performance  # 高性能训练")
         return 0
     else:
         print("\n" + "=" * 60)

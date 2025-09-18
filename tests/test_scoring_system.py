@@ -46,10 +46,15 @@ def test_basic_scoring_mechanism():
             initial_body, initial_head, initial_food = grid_to_state(grid)
             initial_length = len(initial_body) + 1
 
-            new_grid, game_over, reason = snake_game_step(grid, case['direction'], action=case['action'])
+            # 创建GameStateTuple
+            from snake_core import GameStateTuple, Point
+            game_state = GameStateTuple(
+                snake_body=[Point(x, y) for x, y in initial_body],
+                food=Point(*initial_food) if initial_food else None
+            )
+            new_state, game_over, reason = snake_game_step(game_state, 10, 8, case['direction'], case['action'])
 
-            new_body, new_head, new_food = grid_to_state(new_grid)
-            new_length = len(new_body) + 1
+            new_length = len(new_state.snake_body)
 
             if case['should_eat_food']:
                 if new_length > initial_length:
@@ -85,23 +90,27 @@ def test_score_accumulation():
     initial_length = len(initial_body) + 1
     print(f"初始蛇身长度: {initial_length}")
 
+    # 创建GameStateTuple
+    from snake_core import GameStateTuple, Point
+    current_state = GameStateTuple(
+        snake_body=[Point(x, y) for x, y in initial_body],
+        food=Point(*initial_food) if initial_food else None
+    )
+
     success_count = 0
 
     # 模拟连续吃食物
-    current_grid = grid
     for i in range(3):  # 吃3次食物
-        new_grid, game_over, reason = snake_game_step(current_grid, 'right', action='straight')
+        new_state, game_over, reason = snake_game_step(current_state, 15, 20, 'right', 'straight')
 
-        new_body, new_head, new_food = grid_to_state(new_grid)
-        new_length = len(new_body) + 1
+        new_length = len(new_state.snake_body)
 
         if new_length > initial_length + i:
             success_count += 1
             print(f"✅ 第{i+1}次吃食物: 蛇身长度 {initial_length + i} -> {new_length}")
-            # 手动添加新食物位置
+            # 更新状态用于下一次迭代
             if not game_over:
-                new_grid[new_head[1], new_head[0] + 1] = GameState.FOOD.value
-                current_grid = new_grid
+                current_state = new_state
         else:
             print(f"❌ 第{i+1}次吃食物: 蛇身长度未增长")
             break
@@ -152,10 +161,16 @@ def test_score_boundary_values():
             initial_body, _, _ = grid_to_state(grid)
             initial_length = len(initial_body) + 1
 
-            new_grid, game_over, reason = snake_game_step(grid, case['direction'], action='straight')
+            # 创建GameStateTuple
+            initial_body, _, initial_food = grid_to_state(grid)
+            from snake_core import GameStateTuple, Point
+            game_state = GameStateTuple(
+                snake_body=[Point(x, y) for x, y in initial_body],
+                food=Point(*initial_food) if initial_food else None
+            )
+            new_state, game_over, reason = snake_game_step(game_state, 6, 6, case['direction'], 'straight')
 
-            new_body, _, _ = grid_to_state(new_grid)
-            new_length = len(new_body) + 1
+            new_length = len(new_state.snake_body)
 
             if new_length > initial_length:
                 print(f"✅ {case['description']}: 蛇身长度 {initial_length} -> {new_length}")
@@ -204,7 +219,14 @@ def test_score_with_game_over():
             grid[case['snake_head'][1], case['snake_head'][0]] = GameState.SNAKE_HEAD.value
             grid[0, 0] = GameState.FOOD.value  # 食物在左上角
 
-            _, game_over, reason = snake_game_step(grid, case['direction'], action='straight')
+            # 创建GameStateTuple
+            initial_body, _, initial_food = grid_to_state(grid)
+            from snake_core import GameStateTuple, Point
+            game_state = GameStateTuple(
+                snake_body=[Point(x, y) for x, y in initial_body],
+                food=Point(*initial_food) if initial_food else None
+            )
+            _, game_over, reason = snake_game_step(game_state, 5, 5, case['direction'], 'straight')
 
             game_over_correct = game_over == case['expected_game_over']
             reason_correct = reason == case['expected_reason'] if game_over else True
@@ -252,7 +274,7 @@ def test_score_validation():
 
     for case in test_cases:
         try:
-            snake_game_step(case['grid'], case['direction'], action=case.get('action', 'straight'))
+            snake_game_step(case['grid'], case.get('width', 10), case.get('height', 10), case['direction'], action=case.get('action', 'straight'))
             print(f"❌ {case['description']}: 期望抛出异常，但没有")
 
         except case['expected_exception'] as e:
@@ -286,7 +308,7 @@ def test_score_data_types():
 
     for case in test_cases:
         try:
-            snake_game_step(case['grid'], 'right', action='straight')
+            snake_game_step(case['grid'], case.get('width', 10), case.get('height', 10), 'right', action='straight')
             print(f"❌ {case['description']}: 期望抛出异常，但没有")
 
         except case['expected_exception'] as e:

@@ -9,6 +9,7 @@ from snake_core import (
     create_initial_state,
     generate_random_food,
     grid_to_state,
+    state_to_grid,
     GameState
 )
 
@@ -16,24 +17,32 @@ from snake_core import (
 def test_basic_movement():
     """测试基本移动"""
     print("=== 测试基本移动 ===")
-    grid = create_initial_state(10, 10)
+    initial_state = create_initial_state(10, 10)
+    # 转换为网格用于显示
+    grid = state_to_grid(10, 10, initial_state.snake_body, initial_state.head, initial_state.food)
     snake_body, snake_head, food = grid_to_state(grid)
     direction = 'right'  # 默认朝向
 
     print(f"初始状态: 蛇头={snake_head}, 蛇身={snake_body}, 食物={food}")
 
     # 直行
-    new_grid, game_over, reason = snake_game_step(grid, direction, action='straight')
+    new_state, game_over, reason = snake_game_step(initial_state, 10, 10, direction, 'straight')
+    # 转换为网格用于显示
+    new_grid = state_to_grid(10, 10, new_state.snake_body, new_state.head, new_state.food)
     new_snake_body, new_snake_head, new_food = grid_to_state(new_grid)
     print(f"直行: 蛇头从 {snake_head} 到 {new_snake_head}")
 
     # 左转
-    new_grid2, game_over, reason = snake_game_step(new_grid, 'right', action='left')
+    new_state2, game_over, reason = snake_game_step(new_state, 10, 10, 'right', 'left')
+    # 转换为网格用于显示
+    new_grid2 = state_to_grid(10, 10, new_state2.snake_body, new_state2.head, new_state2.food)
     new_snake_body2, new_snake_head2, new_food2 = grid_to_state(new_grid2)
     print(f"左转: 蛇头从 {new_snake_head} 到 {new_snake_head2}")
 
     # 右转
-    new_grid3, game_over, reason = snake_game_step(new_grid, 'right', action='right')
+    new_state3, game_over, reason = snake_game_step(new_state, 10, 10, 'right', 'right')
+    # 转换为网格用于显示
+    new_grid3 = state_to_grid(10, 10, new_state3.snake_body, new_state3.head, new_state3.food)
     new_snake_body3, new_snake_head3, new_food3 = grid_to_state(new_grid3)
     print(f"右转: 蛇头从 {new_snake_head} 到 {new_snake_head3}")
 
@@ -46,7 +55,15 @@ def test_collision_wall():
     grid[5, 9] = GameState.SNAKE_HEAD.value  # 蛇头在右边缘
     grid[0, 0] = GameState.FOOD.value        # 食物在左上角
 
-    new_grid, game_over, reason = snake_game_step(grid, 'right', action='straight')
+    # 转换为GameStateTuple
+    snake_body, snake_head, food = grid_to_state(grid)
+    from snake_core import GameStateTuple, Point
+    game_state = GameStateTuple(
+        snake_body=[Point(x, y) for x, y in snake_body],
+        food=Point(*food) if food else None
+    )
+
+    new_state, game_over, reason = snake_game_step(game_state, 10, 10, 'right', 'straight')
     print(f"撞墙测试: 游戏结束={game_over}, 原因={reason}")
 
     # 断言游戏应该结束且原因是撞墙
@@ -75,7 +92,15 @@ def test_collision_self():
     grid[6, 4] = GameState.SNAKE_HEAD.value  # 蛇头在 grid[6,4] -> (x=4, y=6)，向右
     grid[0, 0] = GameState.FOOD.value
 
-    new_grid, game_over, reason = snake_game_step(grid, 'right', action='straight')  # 直行向右移动
+    # 转换为GameStateTuple
+    snake_body, snake_head, food = grid_to_state(grid)
+    from snake_core import GameStateTuple, Point
+    game_state = GameStateTuple(
+        snake_body=[Point(x, y) for x, y in snake_body],
+        food=Point(*food) if food else None
+    )
+
+    new_state, game_over, reason = snake_game_step(game_state, 20, 20, 'right', 'straight')  # 直行向右移动
     print(f"自撞测试: 游戏结束={game_over}, 原因={reason}")
 
     # 断言游戏应该结束且原因是自撞
@@ -93,12 +118,21 @@ def test_eat_food():
     grid[5, 6] = GameState.FOOD.value        # 食物在蛇头右侧
 
     snake_body, snake_head, food = grid_to_state(grid)
-    initial_length = len(snake_body) + 1
+    initial_length = len(snake_body)  # snake_body 已经包含蛇头
     print(f"吃食物前: 蛇身长度={initial_length}, 蛇头={snake_head}, 食物={food}")
 
-    new_grid, game_over, reason = snake_game_step(grid, 'right', action='straight')
+    # 转换为GameStateTuple
+    from snake_core import GameStateTuple, Point
+    game_state = GameStateTuple(
+        snake_body=[Point(x, y) for x, y in snake_body],
+        food=Point(*food) if food else None
+    )
+
+    new_state, game_over, reason = snake_game_step(game_state, 10, 10, 'right', 'straight')
+    # 转换为网格用于显示
+    new_grid = state_to_grid(10, 10, new_state.snake_body, new_state.head, new_state.food)
     new_snake_body, new_snake_head, new_food = grid_to_state(new_grid)
-    new_length = len(new_snake_body) + 1
+    new_length = len(new_snake_body)  # new_snake_body 已经包含蛇头
     print(f"吃食物后: 蛇身长度={new_length}, 蛇头={new_snake_head}, 食物={new_food}")
     print(f"游戏结束={game_over}, 原因={reason}")
 
@@ -110,35 +144,42 @@ def test_eat_food():
 def test_starvation():
     """测试长时间未进食"""
     print("\n=== 测试长时间未进食 ===")
-    grid = create_initial_state(10, 10)
+    initial_state = create_initial_state(10, 10)
+    # 转换为网格用于显示
+    grid = state_to_grid(10, 10, initial_state.snake_body, initial_state.head, initial_state.food)
 
     print("初始状态未进食步数: 0")
 
     # 执行几步，模拟长时间未进食
-    current_grid = grid
+    current_state = initial_state
     for i in range(10):
-        new_grid, game_over, reason = snake_game_step(current_grid, 'right', action='straight', last_food_steps=i*10)
+        new_state, game_over, reason = snake_game_step(current_state, 10, 10, 'right', 'straight', last_food_steps=i*10)
         if game_over:
             print(f"第{i+1}步: 游戏结束, 原因={reason}")
             break
-        current_grid = new_grid
+        current_state = new_state
         print(f"第{i+1}步: 继续游戏")
 
 
 def test_direction_changes():
     """测试方向变化"""
     print("\n=== 测试方向变化 ===")
-    grid = create_initial_state(10, 10)
+    initial_state = create_initial_state(10, 10)
+    # 转换为网格用于显示
+    grid = state_to_grid(10, 10, initial_state.snake_body, initial_state.head, initial_state.food)
     current_direction = 'right'  # 默认朝向
+    current_state = initial_state
 
     actions = ['straight', 'left', 'right']
 
     print(f"初始朝向: {current_direction}")
     for action in actions:
-        new_grid, _, _ = snake_game_step(grid, current_direction, action=action)
+        new_state, _, _ = snake_game_step(current_state, 10, 10, current_direction, action)
+        # 转换为网格用于显示
+        new_grid = state_to_grid(10, 10, new_state.snake_body, new_state.head, new_state.food)
         new_snake_body, new_snake_head, new_food = grid_to_state(new_grid)
         print(f"动作: {action}, 蛇头移动到: {new_snake_head}")
-        grid = new_grid
+        current_state = new_state
         # 更新方向（这里简单模拟，实际中需要根据动作计算新方向）
 
 

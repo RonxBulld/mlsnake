@@ -3,8 +3,17 @@
 验证get_new_direction函数的所有转换情况
 """
 
+import sys
+import os
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from snake_core import get_new_direction
-from test_utils import test_fmt, state_builder
+try:
+    from test_utils import test_fmt, state_builder
+except ImportError:
+    # 如果相对导入失败，尝试绝对导入
+    import test_utils
+    test_fmt = test_utils.test_fmt
+    state_builder = test_utils.state_builder
 
 
 def test_all_direction_transitions():

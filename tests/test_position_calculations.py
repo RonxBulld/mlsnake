@@ -3,7 +3,10 @@
 验证get_new_head_position函数在各种情况下的正确性
 """
 
-from snake_core import get_new_head_position
+import sys
+import os
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from snake_core import get_new_head_position, Point
 
 
 def test_basic_directions():
@@ -11,13 +14,13 @@ def test_basic_directions():
     print("=== 测试四个基本方向的移动 ===")
 
     # 测试起始位置
-    start_pos = (5, 5)
+    start_pos = Point(5, 5)
 
     test_cases = [
-        ('up', (5, 4)),      # 向上移动，y坐标减1
-        ('down', (5, 6)),    # 向下移动，y坐标加1
-        ('left', (4, 5)),    # 向左移动，x坐标减1
-        ('right', (6, 5)),   # 向右移动，x坐标加1
+        ('up', Point(5, 4)),      # 向上移动，y坐标减1
+        ('down', Point(5, 6)),    # 向下移动，y坐标加1
+        ('left', Point(4, 5)),    # 向左移动，x坐标减1
+        ('right', Point(6, 5)),   # 向右移动，x坐标加1
     ]
 
     success_count = 0
@@ -43,18 +46,18 @@ def test_different_start_positions():
 
     test_cases = [
         # (起始位置, 方向, 期望结果)
-        ((0, 0), 'up', (0, -1)),
-        ((0, 0), 'down', (0, 1)),
-        ((0, 0), 'left', (-1, 0)),
-        ((0, 0), 'right', (1, 0)),
-        ((10, 20), 'up', (10, 19)),
-        ((10, 20), 'down', (10, 21)),
-        ((10, 20), 'left', (9, 20)),
-        ((10, 20), 'right', (11, 20)),
-        ((-5, -3), 'up', (-5, -4)),
-        ((-5, -3), 'down', (-5, -2)),
-        ((-5, -3), 'left', (-6, -3)),
-        ((-5, -3), 'right', (-4, -3)),
+        (Point(0, 0), 'up', Point(0, -1)),
+        (Point(0, 0), 'down', Point(0, 1)),
+        (Point(0, 0), 'left', Point(-1, 0)),
+        (Point(0, 0), 'right', Point(1, 0)),
+        (Point(10, 20), 'up', Point(10, 19)),
+        (Point(10, 20), 'down', Point(10, 21)),
+        (Point(10, 20), 'left', Point(9, 20)),
+        (Point(10, 20), 'right', Point(11, 20)),
+        (Point(-5, -3), 'up', Point(-5, -4)),
+        (Point(-5, -3), 'down', Point(-5, -2)),
+        (Point(-5, -3), 'left', Point(-6, -3)),
+        (Point(-5, -3), 'right', Point(-4, -3)),
     ]
 
     success_count = 0
@@ -79,12 +82,12 @@ def test_coordinate_arithmetic():
     print("\n=== 测试坐标运算的数学正确性 ===")
 
     # 测试一系列连续移动
-    start_pos = (0, 0)
+    start_pos = Point(0, 0)
 
     # 执行一系列移动: 右2步，下1步，左1步，上1步
     # 期望最终位置: (1, 0)
-    moves = [('right', (1, 0)), ('right', (2, 0)), ('down', (2, 1)),
-             ('left', (1, 1)), ('up', (1, 0))]
+    moves = [('right', Point(1, 0)), ('right', Point(2, 0)), ('down', Point(2, 1)),
+             ('left', Point(1, 1)), ('up', Point(1, 0))]
 
     current_pos = start_pos
     success_count = 0
@@ -121,7 +124,7 @@ def test_large_coordinates():
         for y in large_coords:
             total_tests += 4  # 四个方向
 
-            start_pos = (x, y)
+            start_pos = Point(x, y)
 
             try:
                 # 测试四个方向
@@ -131,8 +134,8 @@ def test_large_coordinates():
                 right_pos = get_new_head_position(start_pos, 'right')
 
                 # 验证坐标计算
-                if (up_pos == (x, y-1) and down_pos == (x, y+1) and
-                    left_pos == (x-1, y) and right_pos == (x+1, y)):
+                if (up_pos == Point(x, y-1) and down_pos == Point(x, y+1) and
+                    left_pos == Point(x-1, y) and right_pos == Point(x+1, y)):
                     success_count += 4
                 else:
                     print(f"❌ 大坐标测试失败: ({x}, {y})")
@@ -149,7 +152,7 @@ def test_zero_coordinates():
     """测试零坐标的处理"""
     print("\n=== 测试零坐标的处理 ===")
 
-    zero_positions = [(0, 0), (0, 5), (5, 0), (-0, -0)]
+    zero_positions = [Point(0, 0), Point(0, 5), Point(5, 0), Point(0, 0)]
 
     success_count = 0
 
@@ -161,8 +164,8 @@ def test_zero_coordinates():
             right_pos = get_new_head_position(start_pos, 'right')
 
             # 验证结果
-            x, y = start_pos
-            expected = [(x, y-1), (x, y+1), (x-1, y), (x+1, y)]
+            x, y = start_pos.x, start_pos.y
+            expected = [Point(x, y-1), Point(x, y+1), Point(x-1, y), Point(x+1, y)]
             actual = [up_pos, down_pos, left_pos, right_pos]
 
             if actual == expected:
@@ -186,7 +189,7 @@ def test_consistency_with_direction_changes():
     # 测试移动计算与方向转换的结合
     from snake_core import get_new_direction
 
-    start_pos = (10, 10)
+    start_pos = Point(10, 10)
     start_direction = 'right'
 
     # 模拟蛇的移动路径

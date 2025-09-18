@@ -1,14 +1,14 @@
-# 新算法集成测试
+# DQN算法集成测试
 
-此文档介绍新增的算法集成测试文件。
+此文档介绍DQN算法的集成测试文件。
 
-## 新增测试文件
+## 测试文件
 
 ### `test_new_algorithms.py`
-完整的算法集成测试脚本，验证：
-- ✅ 基础DQN兼容性
-- ✅ Rainbow DQN功能
-- ✅ PPO算法功能
+完整的DQN算法集成测试脚本，验证：
+- ✅ DQN代理导入和实例化
+- ✅ 高级训练管理器功能
+- ✅ 训练脚本执行
 - ✅ 配置系统正确性
 - ✅ 帮助信息完整性
 
@@ -44,18 +44,18 @@ python tests/minimal_test.py
 
 ## 测试覆盖
 
-### Rainbow DQN测试
-- 优先经验回放 (PER)
-- Noisy Networks
-- 多步学习
-- 游戏理论奖励函数
-- 多通道状态表示
+### DQN算法测试
+- DQN代理实例化
+- CNN网络架构
+- 经验回放机制
+- ε-贪婪策略
+- Double DQN和Dueling Networks
 
-### PPO测试
-- Actor-Critic架构
-- 策略优化
-- 优势函数计算
-- 广义优势估计 (GAE)
+### 训练管理器测试
+- 高级训练管理器功能
+- 训练循环执行
+- 模型保存和加载
+- 性能监控
 
 ### 兼容性测试
 - 向后兼容性
@@ -73,7 +73,7 @@ python tests/minimal_test.py
 
 2. **配置错误**：
    ```bash
-   python -c "from configs.training_configs import get_config; print(get_config('rainbow_quick'))"
+   python -c "from configs.training_configs import get_config; print(get_config('quick_train'))"
    ```
 
 3. **依赖问题**：

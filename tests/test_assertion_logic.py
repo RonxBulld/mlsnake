@@ -96,7 +96,7 @@ def check_assertion_patterns(assertion_code: str, assertion_num: int) -> List[st
         if pattern in assertion_code:
             issues.append(f"断言{assertion_num}: 总是为真的断言 '{pattern}'")
 
-    # 检查总是为假的断言
+    # 检查总是为假的断言（但排除合理的测试模式）
     always_false_patterns = [
         "assert False",
         "assert None",
@@ -105,8 +105,20 @@ def check_assertion_patterns(assertion_code: str, assertion_num: int) -> List[st
         "assert {}",
     ]
 
+    # 排除合理的assert False使用模式（在异常处理中）
+    exclude_patterns = [
+        "应该抛出异常",  # 中文注释
+        "should raise",   # 英文注释
+        "expect",         # 期望
+        "抛出ValueError", # 具体的异常类型
+        "抛出TypeError",  # 具体的异常类型
+        "抛出异常",       # 通用异常
+    ]
+
+    is_reasonable_false = any(excl in assertion_code for excl in exclude_patterns)
+
     for pattern in always_false_patterns:
-        if pattern in assertion_code:
+        if pattern in assertion_code and not is_reasonable_false:
             issues.append(f"断言{assertion_num}: 总是为假的断言 '{pattern}'")
 
     # 检查不等于None的比较

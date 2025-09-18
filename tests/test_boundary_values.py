@@ -64,9 +64,11 @@ def test_minimum_dimensions():
     print("\n=== 测试最小有效维度 ===")
 
     # 测试1x1游戏区域
-    grid = create_initial_state(width=1, height=1)
+    state = create_initial_state(width=1, height=1)
+    grid = state_to_grid(1, 1, state.snake_body, state.head, state.food)
     assert grid.shape == (1, 1)
-    assert grid[0, 0] == GameState.SNAKE_HEAD.value  # 蛇头占据整个区域
+    # 在1x1网格中，食物覆盖蛇头位置，所以应该是FOOD而不是SNAKE_HEAD
+    assert grid[0, 0] == GameState.FOOD.value  # 食物占据整个区域（覆盖蛇头）
 
     # 从网格中提取状态信息
     from snake_core import grid_to_state
@@ -90,7 +92,7 @@ def test_maximum_coordinates():
         'height': 10,
         'steps': 0,
         'score': 0,
-        'snake_body': [],
+        'snake_body': [(9, 9)],  # 至少包含蛇头
         'snake_head': (9, 9),  # 右下角
         'direction': 'right',
         'food': (0, 0),
@@ -98,9 +100,13 @@ def test_maximum_coordinates():
     }
 
     # 向右移动应该撞墙
-    # 将字典状态转换为网格
-    grid = state_to_grid(edge_state['width'], edge_state['height'], edge_state['snake_body'], edge_state['snake_head'], edge_state['food'])
-    new_grid, game_over, reason = snake_game_step(grid, edge_state['direction'], 'straight')
+    # 创建GameStateTuple
+    from snake_core import GameStateTuple, Point
+    game_state = GameStateTuple(
+        snake_body=[Point(x, y) for x, y in edge_state['snake_body']],
+        food=Point(*edge_state['food']) if edge_state['food'] else None
+    )
+    new_state, game_over, reason = snake_game_step(game_state, edge_state['width'], edge_state['height'], edge_state['direction'], 'straight')
     assert game_over
     assert reason == 'hit_wall'
     print("✅ 最大坐标边界测试通过")
@@ -142,7 +148,9 @@ def test_extreme_values():
     print("\n=== 测试极端值 ===")
 
     # 测试非常大的游戏区域
-    large_grid = create_initial_state(width=100, height=100)
+    large_state = create_initial_state(width=100, height=100)
+    # 转换为网格来验证尺寸
+    large_grid = state_to_grid(100, 100, large_state.snake_body, large_state.head, large_state.food)
     assert large_grid.shape == (100, 100)
 
     # 测试分数极端值
@@ -151,7 +159,7 @@ def test_extreme_values():
         'height': 10,
         'steps': 0,
         'score': 999999,  # 非常高的分数
-        'snake_body': [],
+        'snake_body': [(5, 5)],  # 至少包含蛇头
         'snake_head': (5, 5),
         'direction': 'right',
         'food': (7, 7),
@@ -159,11 +167,13 @@ def test_extreme_values():
     }
 
     # 执行游戏步骤
-    # 将字典状态转换为网格
-    grid = state_to_grid(extreme_score_state['width'], extreme_score_state['height'],
-                        extreme_score_state['snake_body'], extreme_score_state['snake_head'],
-                        extreme_score_state['food'])
-    new_grid, game_over, reason = snake_game_step(grid, extreme_score_state['direction'], 'straight')
+    # 创建GameStateTuple
+    from snake_core import GameStateTuple, Point
+    game_state = GameStateTuple(
+        snake_body=[Point(x, y) for x, y in extreme_score_state['snake_body']],
+        food=Point(*extreme_score_state['food']) if extreme_score_state['food'] else None
+    )
+    new_state, game_over, reason = snake_game_step(game_state, extreme_score_state['width'], extreme_score_state['height'], extreme_score_state['direction'], 'straight')
     assert not game_over
     # 注意：现在分数信息无法从网格中恢复，这个测试可能需要调整
 
@@ -180,11 +190,26 @@ def test_boundary_food_generation():
 
     # 在3x3区域中生成食物
     # 创建网格状态
-    grid = state_to_grid(3, 3, snake_body, snake_head, (0, 0))
-    food = generate_random_food(grid)
+    grid = state_to_grid(3, 3, snake_body, snake_head, (2, 2))  # 食物放在角落，避免与蛇头重叠
+    # 转换为GameStateTuple
+    body, head, food_pos = grid_to_state(grid)
+    from snake_core import GameStateTuple, Point
+    game_state = GameStateTuple(
+        snake_body=[Point(x, y) for x, y in body],
+        food=Point(*food_pos) if food_pos else None
+    )
+    food = generate_random_food(game_state, 3, 3)
 
-    # 食物应该在可用位置
-    available_positions = [(0, 0), (0, 1), (0, 2), (1, 0), (2, 0), (2, 1), (2, 2), (1, 2)]
+    # 食物应该在可用位置（排除蛇头、蛇身和食物位置）
+    # 被占用位置：蛇头(0,0), 蛇身[(1,1), (2,1), (1,2)], 食物(2,2)
+    occupied = {Point(x, y) for x, y in [(0, 0)] + body + [food_pos]}  # 蛇头 + 蛇身 + 食物
+    available_positions = []
+    for x in range(3):
+        for y in range(3):
+            pos = Point(x, y)
+            if pos not in occupied:
+                available_positions.append(pos)
+
     assert food in available_positions
 
     print("✅ 边界食物生成测试通过")

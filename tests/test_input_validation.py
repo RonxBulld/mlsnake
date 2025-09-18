@@ -48,7 +48,8 @@ def test_get_new_head_position_invalid_input():
 
     # 测试无效的direction
     try:
-        result = get_new_head_position((5, 5), 'invalid')
+        from snake_core import Point
+        result = get_new_head_position(Point(5, 5), 'invalid')
         print(f"❌ 无效direction返回: {result} (应该抛出异常)")
         assert False, "应该抛出异常"
     except ValueError as e:
@@ -117,7 +118,14 @@ def test_snake_game_step_invalid_input():
 
     # 测试无效的direction
     try:
-        result = snake_game_step(valid_grid, 'invalid', action='straight')
+        # 将grid转换为GameStateTuple
+        snake_body, snake_head, food = grid_to_state(valid_grid)
+        from snake_core import GameStateTuple, Point
+        valid_state = GameStateTuple(
+            snake_body=[Point(x, y) for x, y in snake_body],
+            food=Point(*food) if food else None
+        )
+        result = snake_game_step(valid_state, 10, 10, 'invalid', 'straight')
         print(f"❌ 无效direction返回: game_over={result[1]} (应该抛出异常)")
         assert False, "应该抛出异常"
     except ValueError as e:
@@ -128,7 +136,7 @@ def test_snake_game_step_invalid_input():
 
     # 测试无效的action
     try:
-        result = snake_game_step(valid_grid, 'up', action='invalid')
+        result = snake_game_step(valid_state, 10, 10, 'up', 'invalid')
         print(f"❌ 无效action返回: game_over={result[1]} (应该抛出异常)")
         assert False, "应该抛出异常"
     except ValueError as e:

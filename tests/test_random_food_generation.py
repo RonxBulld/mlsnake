@@ -3,10 +3,14 @@
 验证食物生成算法的正确性、随机性和边界情况处理
 """
 
+import sys
+import os
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
 import random
 import numpy as np
 from collections import Counter
-from snake_core import generate_random_food, state_to_grid, GameState
+from snake_core import generate_random_food, state_to_grid, grid_to_state, GameState, Point, GameStateTuple
 
 
 def test_basic_food_generation():
@@ -15,23 +19,26 @@ def test_basic_food_generation():
 
     width, height = 10, 8
 
+    # 先导入需要的函数
+    from snake_core import Point, grid_to_state, state_to_grid
+
     test_cases = [
         {
             'description': '空蛇身',
             'snake_body': [],
-            'snake_head': (5, 4),
+            'snake_head': Point(5, 4),
             'expected_available': width * height - 1  # 除蛇头外的所有位置
         },
         {
             'description': '单节蛇身',
-            'snake_body': [(2, 3)],
-            'snake_head': (5, 4),
+            'snake_body': [Point(2, 3)],
+            'snake_head': Point(5, 4),
             'expected_available': width * height - 2  # 除蛇头和蛇身外的所有位置
         },
         {
             'description': '多节蛇身',
-            'snake_body': [(2, 3), (3, 3), (4, 3)],
-            'snake_head': (5, 4),
+            'snake_body': [Point(2, 3), Point(3, 3), Point(4, 3)],
+            'snake_head': Point(5, 4),
             'expected_available': width * height - 4
         }
     ]
@@ -47,7 +54,14 @@ def test_basic_food_generation():
             for _ in range(min(50, case['expected_available'] * 2)):  # 生成足够多的样本
                 # 创建网格状态
                 grid = state_to_grid(width, height, case['snake_body'], case['snake_head'], (0, 0))  # 食物位置暂时设为(0,0)
-                food_pos = generate_random_food(grid)
+                # 转换为GameStateTuple
+                body, head, food = grid_to_state(grid)
+                from snake_core import GameStateTuple, Point
+                game_state = GameStateTuple(
+                    snake_body=[Point(x, y) for x, y in body],
+                    food=Point(*food) if food else None
+                )
+                food_pos = generate_random_food(game_state, width, height)
 
                 if food_pos != (-1, -1):
                     generated_positions.append(food_pos)
@@ -75,8 +89,9 @@ def test_food_randomness():
     print("\n=== 测试食物的随机性分布 ===")
 
     width, height = 6, 6
-    snake_body = [(0, 0), (1, 0)]  # 只占用左上角的两个位置
-    snake_head = (5, 5)  # 蛇头在右下角
+    from snake_core import Point
+    snake_body = [Point(0, 0), Point(1, 0)]  # 只占用左上角的两个位置
+    snake_head = Point(5, 5)  # 蛇头在右下角
 
     # 生成大量食物位置
     sample_size = 1000
@@ -84,9 +99,30 @@ def test_food_randomness():
 
     try:
         for _ in range(sample_size):
-            # 创建网格状态
-            grid = state_to_grid(width, height, snake_body, snake_head, (0, 0))
-            food_pos = generate_random_food(grid)
+            # 创建网格状态，确保临时食物位置不与蛇身重叠
+            occupied = set(snake_body + [snake_head])
+            temp_food = None
+            for x in range(width):
+                for y in range(height):
+                    if (x, y) not in occupied:
+                        temp_food = (x, y)
+                        break
+                if temp_food:
+                    break
+
+            if temp_food is None:
+                # 如果找不到空位置，说明区域已满
+                temp_food = (0, 0)  # 即使重叠也没关系，因为我们要测试满的情况
+
+            grid = state_to_grid(width, height, snake_body, snake_head, temp_food)
+            # 转换为GameStateTuple
+            body, head, food = grid_to_state(grid)
+            from snake_core import GameStateTuple, Point
+            game_state = GameStateTuple(
+                snake_body=[Point(x, y) for x, y in body],
+                food=Point(*food) if food else None
+            )
+            food_pos = generate_random_food(game_state, width, height)
             if food_pos != (-1, -1):
                 positions.append(food_pos)
 
@@ -100,9 +136,10 @@ def test_food_randomness():
 
         print(f"生成了{len(positions)}个食物位置，覆盖了{total_positions}个不同位置")
 
-        # 计算期望的可用位置数量
+        # 计算期望的可用位置数量（需要考虑临时食物位置也被占用）
         occupied = set(snake_body + [snake_head])
-        expected_available = width * height - len(occupied)
+        # 临时食物位置也被占用，所以需要额外减去1
+        expected_available = width * height - len(occupied) - 1
 
         if total_positions == expected_available:
             print("✅ 覆盖了所有可用位置")
@@ -146,7 +183,14 @@ def test_full_occupied_area():
     try:
         # 创建网格状态
         grid = state_to_grid(width, height, snake_body, snake_head, (0, 0))
-        food_pos = generate_random_food(grid)
+        # 转换为GameStateTuple
+        body, head, food = grid_to_state(grid)
+        from snake_core import GameStateTuple, Point
+        game_state = GameStateTuple(
+            snake_body=[Point(x, y) for x, y in body],
+            food=Point(*food) if food else None
+        )
+        food_pos = generate_random_food(game_state, width, height)
 
         if food_pos == (-1, -1):
             print("✅ 完全占满区域正确返回(-1, -1)")
@@ -205,7 +249,14 @@ def test_boundary_scenarios():
         try:
             # 创建网格状态
             grid = state_to_grid(case['width'], case['height'], case['snake_body'], case['snake_head'], (0, 0))
-            food_pos = generate_random_food(grid)
+            # 转换为GameStateTuple
+            body, head, food = grid_to_state(grid)
+            from snake_core import GameStateTuple, Point
+            game_state = GameStateTuple(
+                snake_body=[Point(x, y) for x, y in body],
+                food=Point(*food) if food else None
+            )
+            food_pos = generate_random_food(game_state, case['width'], case['height'])
 
             if case['expected_possible']:
                 if food_pos != (-1, -1):
@@ -302,9 +353,30 @@ def test_food_generation_consistency():
 
         # 生成多个位置
         for _ in range(10):
-            # 创建网格状态
-            grid = state_to_grid(width, height, snake_body, snake_head, (0, 0))
-            food_pos = generate_random_food(grid)
+            # 创建网格状态，确保临时食物位置不与蛇身重叠
+            occupied = set(snake_body + [snake_head])
+            temp_food = None
+            for x in range(width):
+                for y in range(height):
+                    if (x, y) not in occupied:
+                        temp_food = (x, y)
+                        break
+                if temp_food:
+                    break
+
+            if temp_food is None:
+                # 如果找不到空位置，说明区域已满
+                temp_food = (0, 0)  # 即使重叠也没关系，因为我们要测试满的情况
+
+            grid = state_to_grid(width, height, snake_body, snake_head, temp_food)
+            # 转换为GameStateTuple
+            body, head, food = grid_to_state(grid)
+            from snake_core import GameStateTuple, Point
+            game_state = GameStateTuple(
+                snake_body=[Point(x, y) for x, y in body],
+                food=Point(*food) if food else None
+            )
+            food_pos = generate_random_food(game_state, width, height)
             if food_pos != (-1, -1):
                 positions.append(food_pos)
 

@@ -191,10 +191,10 @@ def test_return_type_consistency():
     test_cases = [
         {
             'name': 'snake_game_step (grid mode)',
-            'func': lambda grid, direction, action: snake_game_step(grid, direction, action),
+            'func': lambda grid, direction, action: snake_game_step(grid_to_state(grid), 10, 10, direction, action),
             'args': (state_to_grid(10, 10, [(4, 5)], (5, 5), (7, 5)), 'right', 'straight'),
             'expected_type': tuple,
-            'check_elements': lambda x: len(x) == 3 and isinstance(x[0], np.ndarray)
+            'check_elements': lambda x: len(x) == 3 and hasattr(x[0], 'snake_body')
         },
         {
             'name': 'create_initial_state (grid)',
@@ -283,7 +283,7 @@ def test_optional_parameters():
     test_cases = [
         {
             'name': 'snake_game_step默认参数',
-            'func': lambda grid, direction, action: snake_game_step(grid, direction, action),
+            'func': lambda grid, direction, action: snake_game_step(grid_to_state(grid), 10, 10, direction, action),
             'args': (state_to_grid(10, 10, [(4, 5)], (5, 5), (7, 5)), 'right', 'straight'),
             'expected_success': True
         },
@@ -295,7 +295,7 @@ def test_optional_parameters():
         },
         {
             'name': 'snake_game_step自定义max_starvation_steps',
-            'func': lambda grid, direction, action, steps, score, last_food_steps, max_starvation_steps: snake_game_step(grid, direction, action, steps, score, last_food_steps, max_starvation_steps),
+            'func': lambda grid, direction, action, steps, score, last_food_steps, max_starvation_steps: snake_game_step(grid_to_state(grid), 10, 10, direction, action, steps, score, last_food_steps, max_starvation_steps),
             'args': (state_to_grid(10, 10, [(4, 5)], (5, 5), (7, 5)), 'right', 'straight', 5, 0, 0, 50),
             'expected_success': True
         }

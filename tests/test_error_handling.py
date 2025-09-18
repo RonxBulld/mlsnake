@@ -359,7 +359,7 @@ def test_snake_game_step_errors():
             else:
                 # 将字典状态转换为网格
                 grid = state_to_grid(test_state['width'], test_state['height'], test_state['snake_body'], test_state['snake_head'], test_state['food'])
-                result = snake_game_step(grid, test_state['direction'], 'straight')
+                result = snake_game_step(grid, test_state['width'], test_state['height'], test_state['direction'], 'straight')
             print(f"❌ {case['description']}: 期望异常，但返回了结果")
         except case['expected_exception'] as e:
             print(f"✅ {case['description']}: 正确抛出{case['expected_exception'].__name__}: {e}")
@@ -438,7 +438,7 @@ def test_error_propagation():
 
         # 将字典状态转换为网格
         grid = state_to_grid(invalid_state['width'], invalid_state['height'], invalid_state['snake_body'], invalid_state['snake_head'], invalid_state['food'])
-        result = snake_game_step(grid, invalid_state['direction'], 'straight')
+        result = snake_game_step(grid, invalid_state['width'], invalid_state['height'], invalid_state['direction'], 'straight')
         print("❌ 错误传播测试失败: 期望ValueError异常")
         return False
     except ValueError as e:
@@ -484,10 +484,12 @@ def test_system_level_errors():
                 success_count += 1
             else:
                 print(f"❌ {case['description']}: 期望异常，但操作成功")
-        except case['expected_exception'] as e:
-            if case['expected_exception'] is not None:
+        except Exception as e:
+            if case['expected_exception'] is not None and isinstance(e, case['expected_exception']):
                 print(f"✅ {case['description']}: 正确抛出{case['expected_exception'].__name__}")
                 success_count += 1
+            else:
+                print(f"❌ {case['description']}: 抛出意外异常{type(e).__name__}: {e}")
         except Exception as e:
             print(f"❌ {case['description']}: 抛出意外异常{type(e).__name__}: {e}")
 
@@ -532,10 +534,12 @@ def test_numpy_specific_errors():
                 success_count += 1
             else:
                 print(f"❌ {case['description']}: 期望异常，但操作成功")
-        except case['expected_exception'] as e:
-            if case['expected_exception'] is not None:
+        except Exception as e:
+            if case['expected_exception'] is not None and isinstance(e, case['expected_exception']):
                 print(f"✅ {case['description']}: 正确抛出{case['expected_exception'].__name__}")
                 success_count += 1
+            else:
+                print(f"❌ {case['description']}: 抛出意外异常{type(e).__name__}: {e}")
         except Exception as e:
             print(f"❌ {case['description']}: 抛出意外异常{type(e).__name__}: {e}")
 
@@ -590,7 +594,7 @@ def test_edge_case_combinations():
             steps = case.get('steps', 0)
             score = case.get('score', 0)
             last_food_steps = case.get('last_food_steps', 0)
-            result = snake_game_step(state, 'right', 'straight', steps, score, last_food_steps)
+            result = snake_game_step(state, case.get('width', 10), case.get('height', 10), 'right', 'straight', steps, score, last_food_steps)
 
             if case['expected_exception'] is None:
                 print(f"✅ {case['description']}: 组合处理成功")
@@ -598,10 +602,12 @@ def test_edge_case_combinations():
             else:
                 print(f"❌ {case['description']}: 期望异常，但操作成功")
 
-        except case['expected_exception'] as e:
-            if case['expected_exception'] is not None:
+        except Exception as e:
+            if case['expected_exception'] is not None and isinstance(e, case['expected_exception']):
                 print(f"✅ {case['description']}: 正确抛出{case['expected_exception'].__name__}")
                 success_count += 1
+            else:
+                print(f"❌ {case['description']}: 抛出意外异常{type(e).__name__}: {e}")
         except Exception as e:
             print(f"❌ {case['description']}: 抛出意外异常{type(e).__name__}: {e}")
 
@@ -638,7 +644,7 @@ def test_resource_exhaustion():
         last_food_steps = 0
         direction = 'right'
         for _ in range(count):
-            new_grid, game_over, reason = snake_game_step(grid, direction, 'straight', steps, score, last_food_steps)
+            new_grid, game_over, reason = snake_game_step(grid, width, height, direction, 'straight', steps, score, last_food_steps)
             if game_over:
                 break
             grid = new_grid
@@ -656,10 +662,12 @@ def test_resource_exhaustion():
                 success_count += 1
             else:
                 print(f"❌ {case['description']}: 期望异常，但操作成功")
-        except case['expected_exception'] as e:
-            if case['expected_exception'] is not None:
+        except Exception as e:
+            if case['expected_exception'] is not None and isinstance(e, case['expected_exception']):
                 print(f"✅ {case['description']}: 正确抛出{case['expected_exception'].__name__}")
                 success_count += 1
+            else:
+                print(f"❌ {case['description']}: 抛出意外异常{type(e).__name__}: {e}")
         except Exception as e:
             print(f"❌ {case['description']}: 抛出意外异常{type(e).__name__}: {e}")
 
@@ -742,7 +750,7 @@ def test_input_validation_comprehensive():
 
                 # 将字典状态转换为网格
                 grid = state_to_grid(state['width'], state['height'], state['snake_body'], state['snake_head'], state['food'])
-                result = snake_game_step(grid, state['direction'], 'straight')
+                result = snake_game_step(grid, state['width'], state['height'], state['direction'], 'straight')
                 print(f"❌ {param_name}={invalid_value}: 期望异常，但游戏步骤执行成功")
 
             else:

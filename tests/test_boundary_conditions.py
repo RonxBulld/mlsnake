@@ -3,6 +3,10 @@
 验证游戏在各种边界情况下的正确行为
 """
 
+import sys
+import os
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
 from snake_core import (
     snake_game_step,
     create_initial_state,
@@ -10,6 +14,8 @@ from snake_core import (
     grid_to_state,
     check_collision
 )
+import sys
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from test_utils import test_fmt, state_builder
 
 
@@ -21,7 +27,7 @@ def test_minimum_game_area():
     state = state_builder.create_basic_state(
         width=1,
         height=1,
-        snake_body=[],
+        snake_body=[(0, 0)],  # 1x1网格中蛇头就是蛇身
         snake_head=(0, 0),
         direction='right',  # 任何方向都会撞墙
         food=(0, 0)
@@ -32,9 +38,13 @@ def test_minimum_game_area():
     print(f"食物位置: {state['food']}")
 
     # 尝试移动，应该立即撞墙
-    # 将字典状态转换为网格
-    grid = state_to_grid(state['width'], state['height'], state['snake_body'], state['snake_head'], state['food'])
-    new_grid, game_over, reason = snake_game_step(grid, state['direction'], 'straight')
+    # 创建GameStateTuple
+    from snake_core import GameStateTuple, Point
+    game_state = GameStateTuple(
+        snake_body=[Point(x, y) for x, y in state['snake_body']],
+        food=Point(*state['food']) if state['food'] else None
+    )
+    new_state, game_over, reason = snake_game_step(game_state, state['width'], state['height'], state['direction'], 'straight')
 
     if game_over and reason == 'hit_wall':
         print(test_fmt.success("1x1区域正确检测撞墙"))
@@ -67,7 +77,8 @@ def test_maximum_coordinates():
     for pos in boundary_positions[:10]:  # 只测试前10个位置作为样本
         try:
             # 测试边界位置上的碰撞检测
-            is_collision, reason = check_collision(pos, [], width, height)
+            from snake_core import Point
+            is_collision, reason = check_collision(Point(*pos), [], width, height)
 
             if not is_collision:
                 success_count += 1
@@ -104,7 +115,7 @@ def test_out_of_bounds_coordinates():
     for pos in out_of_bounds_positions:
         try:
             # 测试越界位置的碰撞检测
-            is_collision, reason = check_collision(pos, [], width, height)
+            is_collision, reason = check_collision(Point(*pos), [], width, height)
 
             if is_collision and reason == 'hit_wall':
                 success_count += 1
@@ -136,7 +147,8 @@ def test_extreme_game_sizes():
     for width, height in test_sizes:
         try:
             # 测试创建初始状态
-            grid = create_initial_state(width, height)
+            state = create_initial_state(width, height)
+            grid = state_to_grid(width, height, state.snake_body, state.head, state.food)
             recovered_body, recovered_head, recovered_food = grid_to_state(grid)
 
             # 验证网格尺寸
@@ -207,9 +219,13 @@ def test_boundary_movement_scenarios():
                 food=(2, 2)  # 食物在中心
             )
 
-            # 将字典状态转换为网格
-            grid = state_to_grid(state['width'], state['height'], state['snake_body'], state['snake_head'], state['food'])
-            new_grid, game_over, reason = snake_game_step(grid, state['direction'], case['action'])
+            # 创建GameStateTuple
+            from snake_core import GameStateTuple, Point
+            game_state = GameStateTuple(
+                snake_body=[Point(x, y) for x, y in state['snake_body']],
+                food=Point(*state['food']) if state['food'] else None
+            )
+            new_state, game_over, reason = snake_game_step(game_state, state['width'], state['height'], state['direction'], case['action'])
 
             if game_over == case['expected_collision']:
                 collision_desc = "撞墙" if game_over else "无碰撞"
@@ -409,9 +425,13 @@ def test_type_mismatch_boundary():
             )
 
             # 尝试游戏步骤
-            # 将字典状态转换为网格
-            grid = state_to_grid(state['width'], state['height'], state['snake_body'], state['snake_head'], state['food'])
-            new_grid, game_over, reason = snake_game_step(grid, state['direction'], 'straight')
+            # 创建GameStateTuple
+            from snake_core import GameStateTuple, Point
+            game_state = GameStateTuple(
+                snake_body=[Point(x, y) for x, y in state['snake_body']],
+                food=Point(*state['food']) if state['food'] else None
+            )
+            new_state, game_over, reason = snake_game_step(game_state, state['width'], state['height'], state['direction'], 'straight')
 
             if case['expected_success']:
                 success_count += 1
@@ -442,7 +462,8 @@ def test_grid_overflow_scenarios():
     for width, height in large_sizes:
         try:
             # 测试创建大网格
-            grid = create_initial_state(width, height)
+            state = create_initial_state(width, height)
+            grid = state_to_grid(width, height, state.snake_body, state.head, state.food)
 
             # 验证网格尺寸
             if grid.shape == (height, width):
@@ -481,8 +502,8 @@ def test_boundary_state_transitions():
                 'snake_body': [(3, 2)], 'snake_head': (1, 0), 'direction': 'up',
                 'food': (3, 3), 'last_food_steps': 0
             },
-            'actions': ['left', 'straight', 'right'],  # 在上边界移动
-            'expected_results': [None, 'hit_wall', 'hit_wall']  # 左移成功，直行撞墙，右移也撞墙（因为在角落）
+            'actions': ['left', 'straight'],  # 在上边界移动，只测试到撞墙为止
+            'expected_results': [None, 'hit_wall']  # 左移成功，直行撞墙
         }
     ]
 
@@ -494,16 +515,22 @@ def test_boundary_state_transitions():
 
         for i, action in enumerate(case['actions']):
             try:
-                # 将字典状态转换为网格
-                grid = state_to_grid(current_state['width'], current_state['height'], current_state['snake_body'], current_state['snake_head'], current_state['food'])
-                new_grid, game_over, reason = snake_game_step(grid, current_state['direction'], action)
+                # 创建GameStateTuple
+                from snake_core import GameStateTuple, Point
+                game_state = GameStateTuple(
+                    snake_body=[Point(x, y) for x, y in current_state['snake_body']],
+                    food=Point(*current_state['food']) if current_state['food'] else None
+                )
+                new_state, game_over, reason = snake_game_step(game_state, current_state['width'], current_state['height'], current_state['direction'], action)
 
                 expected_reason = case['expected_results'][i]
 
                 if expected_reason is None:
                     if not game_over:
-                        # 更新状态：将新的网格转换回字典状态用于下一次迭代
-                        snake_body, snake_head, food = grid_to_state(new_grid)
+                        # 更新状态：从新状态中提取信息
+                        snake_body = [(p.x, p.y) for p in new_state.snake_body]
+                        snake_head = (new_state.head.x, new_state.head.y) if new_state.head else None
+                        food = (new_state.food.x, new_state.food.y) if new_state.food else None
                         current_state.update({
                             'snake_body': snake_body,
                             'snake_head': snake_head,

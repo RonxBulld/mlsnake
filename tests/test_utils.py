@@ -4,7 +4,10 @@
 """
 
 import sys
+import os
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from typing import Dict, List, Tuple, Any, Optional
+from snake_core import Point
 
 
 class TestFormatter:
@@ -86,10 +89,10 @@ class TestStateBuilder:
     def create_basic_state(
         width: int = 10,
         height: int = 10,
-        snake_body: Optional[List[Tuple[int, int]]] = None,
-        snake_head: Optional[Tuple[int, int]] = None,
+        snake_body: Optional[List[Point]] = None,
+        snake_head: Optional[Point] = None,
         direction: str = 'right',
-        food: Optional[Tuple[int, int]] = None,
+        food: Optional[Point] = None,
         steps: int = 0,
         score: int = 0,
         last_food_steps: int = 0
@@ -112,13 +115,13 @@ class TestStateBuilder:
             完整的游戏状态字典
         """
         if snake_body is None:
-            snake_body = [(4, 5)]
+            snake_body = [Point(4, 5)]
 
         if snake_head is None:
-            snake_head = (5, 5)
+            snake_head = Point(5, 5)
 
         if food is None:
-            food = (7, 5)
+            food = Point(7, 5)
 
         return {
             'width': width,
@@ -153,18 +156,18 @@ class TestStateBuilder:
         """
         if position == 'corner':
             # 左上角
-            snake_body = [(0, 1)]
-            snake_head = (0, 0)
-            food = (2, 2)
+            snake_body = [Point(0, 1)]
+            snake_head = Point(0, 0)
+            food = Point(2, 2)
         elif position == 'edge':
             # 上边界中点
-            snake_body = [(width//2, 1)]
-            snake_head = (width//2, 0)
-            food = (width//2 + 2, 2)
+            snake_body = [Point(width//2, 1)]
+            snake_head = Point(width//2, 0)
+            food = Point(width//2 + 2, 2)
         else:  # center
-            snake_body = [(width//2 - 1, height//2)]
-            snake_head = (width//2, height//2)
-            food = (width//2 + 2, height//2)
+            snake_body = [Point(width//2 - 1, height//2)]
+            snake_head = Point(width//2, height//2)
+            food = Point(width//2 + 2, height//2)
 
         return TestStateBuilder.create_basic_state(
             width=width,

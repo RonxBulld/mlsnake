@@ -3,6 +3,10 @@
 验证未进食步数计数、饥饿检测和食物重置机制
 """
 
+import sys
+import os
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
 import numpy as np
 from snake_core import snake_game_step, state_to_grid, grid_to_state, GameState
 
@@ -11,25 +15,32 @@ def test_starvation_counter_increment():
     """测试未进食步数的正确递增"""
     print("=== 测试未进食步数递增 ===")
 
-    # 创建初始网格：食物远离蛇的移动路径
-    grid = np.zeros((10, 10), dtype=np.int32)
-    grid[5, 4] = GameState.SNAKE_BODY.value  # 蛇身
-    grid[5, 5] = GameState.SNAKE_HEAD.value  # 蛇头
-    grid[2, 2] = GameState.FOOD.value        # 食物在左上角
+    # 创建初始网格：食物远离蛇的移动路径，使用更大的网格避免过早撞墙
+    grid = np.zeros((20, 20), dtype=np.int32)
+    grid[10, 9] = GameState.SNAKE_BODY.value  # 蛇身
+    grid[10, 10] = GameState.SNAKE_HEAD.value  # 蛇头
+    grid[2, 2] = GameState.FOOD.value          # 食物在左上角
+
+    # 转换为GameStateTuple
+    initial_body, initial_head, initial_food = grid_to_state(grid)
+    from snake_core import GameStateTuple, Point
+    current_state = GameStateTuple(
+        snake_body=[Point(x, y) for x, y in initial_body],
+        food=Point(*initial_food) if initial_food else None
+    )
 
     print("初始未进食步数: 0")
 
     # 执行多次移动，每次都应该递增未进食步数
-    current_grid = grid
     success_count = 0
 
     for i in range(8):
-        new_grid, game_over, reason = snake_game_step(current_grid, 'right', 'straight', last_food_steps=i)
+        new_state, game_over, reason = snake_game_step(current_state, 20, 20, 'right', 'straight', last_food_steps=i)
 
         if not game_over:
             success_count += 1
             print(f"✅ 步骤{i+1}: 未进食步数={i+1}")
-            current_grid = new_grid
+            current_state = new_state
         else:
             print(f"❌ 步骤{i+1}: 游戏结束，原因={reason}")
             break
@@ -44,11 +55,11 @@ def test_starvation_threshold_detection():
 
     max_starvation = 10
 
-    # 创建初始网格：食物在远处角落
-    grid = np.zeros((10, 10), dtype=np.int32)
-    grid[4, 4] = GameState.SNAKE_BODY.value  # 蛇身
-    grid[4, 5] = GameState.SNAKE_HEAD.value  # 蛇头
-    grid[1, 1] = GameState.FOOD.value        # 食物在远处角落
+    # 创建更大的网格，让蛇有更多空间移动
+    grid = np.zeros((50, 50), dtype=np.int32)
+    grid[25, 24] = GameState.SNAKE_BODY.value  # 蛇身
+    grid[25, 25] = GameState.SNAKE_HEAD.value  # 蛇头
+    grid[1, 1] = GameState.FOOD.value          # 食物在远处角落
 
     print("初始未进食步数: 0, 最大允许: 10")
     print("执行步骤，观察何时触发饥饿...")
@@ -57,13 +68,26 @@ def test_starvation_threshold_detection():
     game_ended_by_starvation = False
     current_grid = grid
 
-    while not game_ended_by_starvation and step_count < 15:
+    # 让蛇先向下移动一段距离，然后向右移动，这样有更多空间
+    directions = ['down'] * 20 + ['right'] * 20  # 先向下20步，再向右20步
+
+    for direction in directions:
+        if game_ended_by_starvation:
+            break
+
         step_count += 1
-        new_grid, game_over, reason = snake_game_step(current_grid, 'right', 'straight',
+        # 创建GameStateTuple
+        current_body, _, current_food = grid_to_state(current_grid)
+        from snake_core import GameStateTuple, Point
+        game_state = GameStateTuple(
+            snake_body=[Point(x, y) for x, y in current_body],
+            food=Point(*current_food) if current_food else None
+        )
+        new_state, game_over, reason = snake_game_step(game_state, 50, 50, direction, 'straight',
                                                       last_food_steps=step_count-1,
                                                       max_starvation_steps=max_starvation)
 
-        print(f"步骤{step_count}: 未进食步数={step_count}, 游戏结束={game_over}")
+        print(f"步骤{step_count}: 未进食步数={step_count}, 游戏结束={game_over}, 方向={direction}")
 
         if game_over:
             if reason == 'starvation':
@@ -73,7 +97,8 @@ def test_starvation_threshold_detection():
                 print(f"❌ 非饥饿原因结束: {reason}")
             break
 
-        current_grid = new_grid
+        # 更新当前网格（从状态转换回网格用于下次迭代）
+        current_grid = state_to_grid(50, 50, [Point(x, y) for x, y in new_state.snake_body], new_state.head, new_state.food)
 
     # 验证饥饿检测是否在正确的时机触发
     if game_ended_by_starvation and step_count >= max_starvation:
@@ -88,7 +113,7 @@ def test_food_reset_starvation_counter():
     """测试吃食物时未进食步数重置"""
     print("\n=== 测试吃食物时未进食步数重置 ===")
 
-    width, height = 10, 10
+    width, height = 20, 20
 
     test_cases = [
         {
@@ -121,7 +146,14 @@ def test_food_reset_starvation_counter():
         print(f"吃食物前未进食步数: {case['initial_starvation']}")
 
         # 执行吃食物动作
-        new_grid, game_over, reason = snake_game_step(grid, 'right', 'straight',
+        # 创建GameStateTuple
+        initial_body, _, initial_food = grid_to_state(grid)
+        from snake_core import GameStateTuple, Point
+        game_state = GameStateTuple(
+            snake_body=[Point(x, y) for x, y in initial_body],
+            food=Point(*initial_food) if initial_food else None
+        )
+        new_state, game_over, reason = snake_game_step(game_state, width, height, 'right', 'straight',
                                                       last_food_steps=case['initial_starvation'])
 
         print(f"吃食物后游戏结束: {game_over}")
@@ -140,7 +172,7 @@ def test_starvation_with_different_thresholds():
     """测试不同饥饿阈值下的行为"""
     print("\n=== 测试不同饥饿阈值 ===")
 
-    width, height = 10, 10
+    width, height = 20, 20
 
     thresholds = [5, 10, 20, 1]  # 不同的饥饿阈值
 
@@ -149,20 +181,33 @@ def test_starvation_with_different_thresholds():
     for threshold in thresholds:
         print(f"\n测试阈值: {threshold}")
 
-        # 创建初始网格：食物在远处角落
-        grid = np.zeros((width, height), dtype=np.int32)
-        grid[4, 4] = GameState.SNAKE_BODY.value  # 蛇身
-        grid[4, 5] = GameState.SNAKE_HEAD.value  # 蛇头
-        grid[1, 1] = GameState.FOOD.value        # 食物在远处角落
+        # 创建更大的网格：食物在远处角落
+        grid = np.zeros((50, 50), dtype=np.int32)
+        grid[25, 24] = GameState.SNAKE_BODY.value  # 蛇身
+        grid[25, 25] = GameState.SNAKE_HEAD.value  # 蛇头
+        grid[1, 1] = GameState.FOOD.value          # 食物在远处角落
 
-        # 执行步骤直到游戏结束或达到阈值+2步
+        # 执行步骤直到游戏结束或达到阈值+5步
         game_ended_by_starvation = False
         steps_taken = 0
         current_grid = grid
 
-        while steps_taken < threshold + 3 and not game_ended_by_starvation:
+        # 使用更复杂的移动模式以避免过早撞墙
+        directions = ['down', 'right', 'up', 'left'] * 20  # 循环移动
+
+        for direction in directions:
+            if steps_taken >= threshold + 5 or game_ended_by_starvation:
+                break
+
             steps_taken += 1
-            new_grid, game_over, reason = snake_game_step(current_grid, 'right', 'straight',
+            # 创建GameStateTuple
+            current_body, _, current_food = grid_to_state(current_grid)
+            from snake_core import GameStateTuple, Point
+            game_state = GameStateTuple(
+                snake_body=[Point(x, y) for x, y in current_body],
+                food=Point(*current_food) if current_food else None
+            )
+            new_state, game_over, reason = snake_game_step(game_state, 50, 50, direction, 'straight',
                                                           last_food_steps=steps_taken-1,
                                                           max_starvation_steps=threshold)
 
@@ -178,7 +223,8 @@ def test_starvation_with_different_thresholds():
                 print(f"❌ 阈值{threshold}: 非饥饿原因结束 - {reason}")
                 break
 
-            current_grid = new_grid
+            # 更新当前网格
+            current_grid = state_to_grid(50, 50, [Point(x, y) for x, y in new_state.snake_body], new_state.head, new_state.food)
 
         if not game_ended_by_starvation:
             print(f"❌ 阈值{threshold}: 未在预期时间内触发饥饿")
@@ -191,7 +237,7 @@ def test_starvation_edge_cases():
     """测试饥饿机制的边界情况"""
     print("\n=== 测试饥饿机制边界情况 ===")
 
-    width, height = 10, 10
+    width, height = 20, 20
 
     test_cases = [
         {
@@ -219,13 +265,20 @@ def test_starvation_edge_cases():
     for case in test_cases:
         print(f"\n测试: {case['description']}")
 
-        # 创建初始网格：食物在远处角落
-        grid = np.zeros((width, height), dtype=np.int32)
-        grid[4, 4] = GameState.SNAKE_BODY.value  # 蛇身
-        grid[4, 5] = GameState.SNAKE_HEAD.value  # 蛇头
-        grid[1, 1] = GameState.FOOD.value        # 食物在远处角落
+        # 创建更大的网格：食物在远处角落
+        grid = np.zeros((50, 50), dtype=np.int32)
+        grid[25, 24] = GameState.SNAKE_BODY.value  # 蛇身
+        grid[25, 25] = GameState.SNAKE_HEAD.value  # 蛇头
+        grid[1, 1] = GameState.FOOD.value          # 食物在远处角落
 
-        new_grid, game_over, reason = snake_game_step(grid, 'right', 'straight',
+        # 创建GameStateTuple
+        initial_body, _, initial_food = grid_to_state(grid)
+        from snake_core import GameStateTuple, Point
+        game_state = GameStateTuple(
+            snake_body=[Point(x, y) for x, y in initial_body],
+            food=Point(*initial_food) if initial_food else None
+        )
+        new_state, game_over, reason = snake_game_step(game_state, 50, 50, 'right', 'straight',
                                                       last_food_steps=case['initial_starvation'],
                                                       max_starvation_steps=case['max_starvation'])
 

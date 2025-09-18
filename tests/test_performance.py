@@ -5,6 +5,7 @@
 
 import time
 import numpy as np
+from snake_core import GameState, Point, grid_to_state
 
 # 条件导入 psutil
 try:
@@ -29,18 +30,18 @@ def test_game_step_performance():
     """测试游戏步骤执行性能"""
     print("=== 测试游戏步骤执行性能 ===")
 
-    # 创建测试网格
-    grid = create_initial_state(20, 20)
+    # 创建测试状态
+    state = create_initial_state(20, 20)
 
     # 执行1000次游戏步骤
     iterations = 1000
     start_time = time.time()
 
     for _ in range(iterations):
-        new_grid, game_over, reason = snake_game_step(grid, 'right', action='straight')
+        new_state, game_over, reason = snake_game_step(state, 20, 20, 'right', 'straight')
         if game_over:
             break
-        grid = new_grid
+        state = new_state
 
     end_time = time.time()
     total_time = end_time - start_time
@@ -60,8 +61,8 @@ def test_grid_conversion_performance():
     print("\n=== 测试网格转换性能 ===")
 
     # 创建测试状态
-    snake_body = [(i, 5) for i in range(10)]  # 10节蛇身
     snake_head = (10, 5)
+    snake_body = [snake_head] + [(i, 5) for i in range(10)]  # 蛇头 + 10节蛇身
     food = (15, 15)
 
     # 执行1000次转换
@@ -99,16 +100,24 @@ def test_food_generation_performance():
     for x in range(18):
         for y in range(18):
             if (x + y) % 2 == 0:  # 间隔分布
-                grid[y, x] = 1  # 蛇身
-    grid[19, 19] = 2  # 蛇头
+                grid[y, x] = GameState.SNAKE_BODY.value  # 蛇身
+    grid[19, 19] = GameState.SNAKE_HEAD.value  # 蛇头
 
     # 执行100次食物生成
     iterations = 100
     start_time = time.time()
 
+    # 将grid转换为GameStateTuple
+    snake_body, snake_head, food_pos = grid_to_state(grid)
+    from snake_core import GameStateTuple
+    state = GameStateTuple(
+        snake_body=[Point(x, y) for x, y in snake_body],
+        food=Point(*food_pos) if food_pos else None
+    )
+
     foods = []
     for _ in range(iterations):
-        food = generate_random_food(grid)
+        food = generate_random_food(state, 20, 20)
         foods.append(food)
 
     end_time = time.time()
@@ -121,9 +130,9 @@ def test_food_generation_performance():
     # 验证食物位置有效性
     for food in foods:
         assert food is not None
-        assert 0 <= food[0] < 20 and 0 <= food[1] < 20
+        assert 0 <= food.x < 20 and 0 <= food.y < 20
         # 确保食物不在蛇身位置
-        assert grid[food[1], food[0]] == 0
+        assert grid[food.y, food.x] == 0
 
     # 性能断言：平均每次食物生成应该小于0.01秒
     assert avg_time < 0.01, ".6f"
@@ -136,8 +145,8 @@ def test_collision_detection_performance():
     print("\n=== 测试碰撞检测性能 ===")
 
     # 创建长蛇身
-    snake_body = [(i, 5) for i in range(50)]
-    snake_head = (50, 5)
+    snake_body = [Point(i, 5) for i in range(50)]
+    snake_head = Point(50, 5)
 
     # 执行10000次碰撞检测
     iterations = 10000
@@ -207,7 +216,8 @@ def test_large_grid_performance():
 
     # 创建100x100的游戏区域
     start_time = time.time()
-    grid = create_initial_state(100, 100)
+    state = create_initial_state(100, 100)
+    grid = state_to_grid(100, 100, state.snake_body, state.head, state.food)
     end_time = time.time()
 
     creation_time = end_time - start_time

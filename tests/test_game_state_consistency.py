@@ -17,8 +17,10 @@ def test_state_transition_consistency():
     """测试状态转换的一致性"""
     print("=== 测试状态转换的一致性 ===")
 
-    # 创建初始网格
-    initial_grid = create_initial_state(10, 10)
+    # 创建初始状态
+    initial_state = create_initial_state(10, 10)
+    # 转换为网格进行测试
+    initial_grid = state_to_grid(10, 10, initial_state.snake_body, initial_state.head, initial_state.food)
     initial_body, initial_head, initial_food = grid_to_state(initial_grid)
 
     test_cases = [
@@ -44,7 +46,13 @@ def test_state_transition_consistency():
     for case in test_cases:
         try:
             # 执行游戏步骤
-            new_grid, game_over, reason = snake_game_step(initial_grid, 'right', action=case['action'])
+            # 创建GameStateTuple
+            from snake_core import GameStateTuple, Point
+            game_state = GameStateTuple(
+                snake_body=[Point(x, y) for x, y in initial_body],
+                food=Point(*initial_food) if initial_food else None
+            )
+            new_state, game_over, reason = snake_game_step(game_state, 10, 10, 'right', case['action'])
 
             if not game_over:
                 # 验证状态转换的一致性
@@ -184,14 +192,23 @@ def test_game_logic_internal_consistency():
     initial_body, initial_head, initial_food = grid_to_state(grid)
     initial_length = len(initial_body) + 1
 
+    # 创建GameStateTuple对象
+    from snake_core import GameStateTuple, Point
+    game_state = GameStateTuple(
+        snake_body=[Point(x, y) for x, y in initial_body],
+        food=Point(*initial_food) if initial_food else None
+    )
+
     try:
         # 执行一步：应该吃到食物
-        step1_grid, game_over1, reason1 = snake_game_step(grid, 'down', action='straight')
+        step1_state, game_over1, reason1 = snake_game_step(game_state, width, height, 'down', 'straight')
 
         consistent = True
         issues = []
 
-        step1_body, step1_head, step1_food = grid_to_state(step1_grid)
+        step1_body = [(p.x, p.y) for p in step1_state.snake_body]
+        step1_head = (step1_state.head.x, step1_state.head.y) if step1_state.head else None
+        step1_food = (step1_state.food.x, step1_state.food.y) if step1_state.food else None
         step1_length = len(step1_body) + 1
 
         # 检查蛇身增长
@@ -270,7 +287,14 @@ def test_state_preservation_in_edge_cases():
             initial_body, initial_head, initial_food = grid_to_state(grid)
             initial_length = len(initial_body) + 1
 
-            new_grid, game_over, reason = snake_game_step(grid, case['direction'], action=case['action'])
+            # 创建GameStateTuple对象
+            from snake_core import GameStateTuple, Point
+            game_state = GameStateTuple(
+                snake_body=[Point(x, y) for x, y in initial_body],
+                food=Point(*initial_food) if initial_food else None
+            )
+
+            new_state, game_over, reason = snake_game_step(game_state, width, height, case['direction'], case['action'])
 
             consistent = True
             issues = []
@@ -288,6 +312,9 @@ def test_state_preservation_in_edge_cases():
 
             # 检查蛇身长度变化
             if 'expected_length_increase' in case and not game_over:
+                new_grid = state_to_grid(width, height, [(p.x, p.y) for p in new_state.snake_body],
+                                       (new_state.head.x, new_state.head.y) if new_state.head else None,
+                                       (new_state.food.x, new_state.food.y) if new_state.food else None)
                 new_body, new_head, new_food = grid_to_state(new_grid)
                 new_length = len(new_body) + 1
                 length_increase = new_length - initial_length
@@ -314,8 +341,11 @@ def test_multi_step_consistency():
     """测试多步骤操作的一致性"""
     print("\n=== 测试多步骤操作的一致性 ===")
 
-    # 创建初始网格
-    initial_grid = create_initial_state(15, 12)
+    # 创建初始状态
+    initial_state = create_initial_state(15, 12)
+    initial_grid = state_to_grid(15, 12, initial_state.snake_body,
+                                (initial_state.head.x, initial_state.head.y),
+                                (initial_state.food.x, initial_state.food.y) if initial_state.food else None)
 
     try:
         current_grid = initial_grid
@@ -329,7 +359,13 @@ def test_multi_step_consistency():
             steps_taken += 1
 
             # 执行一步
-            new_grid, game_over, reason = snake_game_step(current_grid, 'right', action='straight')
+            current_body, current_head, current_food = grid_to_state(current_grid)
+            from snake_core import GameStateTuple, Point
+            current_state = GameStateTuple(
+                snake_body=[Point(x, y) for x, y in current_body],
+                food=Point(*current_food) if current_food else None
+            )
+            new_state, game_over, reason = snake_game_step(current_state, 10, 10, 'right', 'straight')
 
             if game_over:
                 if reason in ['hit_wall', 'hit_self', 'starvation']:
@@ -341,8 +377,9 @@ def test_multi_step_consistency():
                     break
 
             # 验证状态一致性
-            current_body, current_head, current_food = grid_to_state(current_grid)
-            new_body, new_head, new_food = grid_to_state(new_grid)
+            new_body = [(p.x, p.y) for p in new_state.snake_body]
+            new_head = (new_state.head.x, new_state.head.y) if new_state.head else None
+            new_food = (new_state.food.x, new_state.food.y) if new_state.food else None
 
             # 验证蛇身和蛇头不重叠
             if new_head in new_body:
@@ -361,7 +398,8 @@ def test_multi_step_consistency():
                     consistent = False
                     break
 
-            current_grid = new_grid
+            # 更新current_grid
+            current_grid = state_to_grid(10, 10, [Point(x, y) for x, y in new_body], Point(*new_head) if new_head else None, Point(*new_food) if new_food else None)
 
         if consistent:
             print(f"✅ 多步骤操作一致性验证通过，共执行{steps_taken}步")
@@ -398,7 +436,10 @@ def test_state_invariants():
     ]
 
     # 执行几次游戏步骤来测试不变量
-    initial_grid = create_initial_state(10, 10)
+    initial_state = create_initial_state(10, 10)
+    initial_grid = state_to_grid(10, 10, initial_state.snake_body,
+                                (initial_state.head.x, initial_state.head.y),
+                                (initial_state.food.x, initial_state.food.y) if initial_state.food else None)
     current_grid = initial_grid
 
     success_count = 0
@@ -406,7 +447,13 @@ def test_state_invariants():
 
     try:
         for step in range(10):
-            new_grid, game_over, reason = snake_game_step(current_grid, 'right', action='straight')
+            current_body, current_head, current_food = grid_to_state(current_grid)
+            from snake_core import GameStateTuple, Point
+            current_state = GameStateTuple(
+                snake_body=[Point(x, y) for x, y in current_body],
+                food=Point(*current_food) if current_food else None
+            )
+            new_state, game_over, reason = snake_game_step(current_state, 10, 10, 'right', 'straight')
 
             if game_over:
                 print(f"游戏在第{step+1}步结束，不变量测试提前结束")
@@ -414,7 +461,9 @@ def test_state_invariants():
 
             # 检查每个不变量
             current_body, current_head, current_food = grid_to_state(current_grid)
-            new_body, new_head, new_food = grid_to_state(new_grid)
+            new_body = [(p.x, p.y) for p in new_state.snake_body]
+            new_head = (new_state.head.x, new_state.head.y) if new_state.head else None
+            new_food = (new_state.food.x, new_state.food.y) if new_state.food else None
 
             step_consistent = True
             for invariant in invariants:
@@ -426,7 +475,8 @@ def test_state_invariants():
                 success_count += 1
 
             steps_tested += 1
-            current_grid = new_grid
+            # 更新current_grid
+            current_grid = state_to_grid(10, 10, [Point(x, y) for x, y in new_body], Point(*new_head) if new_head else None, Point(*new_food) if new_food else None)
 
         print(f"📊 状态不变量测试: {success_count}/{steps_tested} 步通过")
         return success_count == steps_tested

@@ -3,8 +3,17 @@
 验证check_collision函数在各种情况下的表现
 """
 
-from snake_core import check_collision
-from test_utils import test_fmt, state_builder
+import sys
+import os
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from snake_core import check_collision, Point
+try:
+    from test_utils import test_fmt, state_builder
+except ImportError:
+    # 如果相对导入失败，尝试绝对导入
+    import test_utils
+    test_fmt = test_utils.test_fmt
+    state_builder = test_utils.state_builder
 
 
 def test_wall_collision_all_boundaries():
@@ -36,7 +45,8 @@ def test_wall_collision_all_boundaries():
 
     for pos in wall_positions:
         try:
-            is_collision, reason = check_collision(pos, [], width, height)
+            head = Point(pos[0], pos[1])
+            is_collision, reason = check_collision(head, [], width, height)
             if is_collision and reason == 'hit_wall':
                 success_count += 1
                 if success_count <= 5:  # 只打印前5个成功案例
@@ -71,7 +81,8 @@ def test_wall_collision_edge_cases():
 
     for pos in safe_positions:
         try:
-            is_collision, reason = check_collision(pos, [], width, height)
+            head = Point(pos[0], pos[1])
+            is_collision, reason = check_collision(head, [], width, height)
             if not is_collision:
                 success_count += 1
                 print(f"✅ 安全位置: {pos} -> 无碰撞")
@@ -89,7 +100,7 @@ def test_self_collision_single_segment():
     print("\n=== 测试蛇身只有一个节点时的自撞 ===")
 
     # 蛇身只有一个节点
-    snake_body = [(5, 5)]
+    snake_body = [Point(5, 5)]
     width, height = 10, 8
 
     # 测试蛇头与蛇身重合
@@ -105,7 +116,8 @@ def test_self_collision_single_segment():
 
     for pos in test_positions:
         try:
-            is_collision, reason = check_collision(pos, snake_body, width, height)
+            head = Point(pos[0], pos[1])
+            is_collision, reason = check_collision(head, snake_body, width, height)
             if pos == (5, 5):
                 # 应该检测到自撞
                 if is_collision and reason == 'hit_self':
@@ -132,7 +144,7 @@ def test_self_collision_complex_body():
     print("\n=== 测试复杂蛇身形状的自撞 ===")
 
     # 创建一个L形蛇身
-    snake_body = [(3, 3), (4, 3), (5, 3), (5, 4), (5, 5)]
+    snake_body = [Point(3, 3), Point(4, 3), Point(5, 3), Point(5, 4), Point(5, 5)]
     width, height = 10, 8
 
     # 测试各种位置
@@ -160,7 +172,8 @@ def test_self_collision_complex_body():
 
     for pos, expected_collision, expected_reason in test_cases:
         try:
-            is_collision, reason = check_collision(pos, snake_body, width, height)
+            head = Point(pos[0], pos[1])
+            is_collision, reason = check_collision(head, snake_body, width, height)
             if is_collision == expected_collision and reason == expected_reason:
                 status = "✅" if expected_collision else "✅"
                 collision_desc = "撞到自己" if expected_collision else "无碰撞"
@@ -204,7 +217,8 @@ def test_empty_body_collision():
 
     for pos in test_positions:
         try:
-            is_collision, reason = check_collision(pos, snake_body, width, height)
+            head = Point(pos[0], pos[1])
+            is_collision, reason = check_collision(head, snake_body, width, height)
 
             # 判断是否应该碰撞（是否在边界外）
             should_collide = (pos[0] < 0 or pos[0] >= width or
@@ -229,7 +243,7 @@ def test_combined_collisions():
     print("\n=== 测试同时存在墙壁和蛇身的碰撞情况 ===")
 
     width, height = 5, 5
-    snake_body = [(1, 1), (2, 1), (3, 1)]  # 水平蛇身
+    snake_body = [Point(1, 1), Point(2, 1), Point(3, 1)]  # 水平蛇身
 
     # 测试墙壁和蛇身的组合情况
     test_cases = [
@@ -254,7 +268,8 @@ def test_combined_collisions():
 
     for pos, expected_collision, expected_reason in test_cases:
         try:
-            is_collision, reason = check_collision(pos, snake_body, width, height)
+            head = Point(pos[0], pos[1])
+            is_collision, reason = check_collision(head, snake_body, width, height)
             if is_collision == expected_collision and reason == expected_reason:
                 collision_desc = f"{expected_reason}"
                 print(f"✅ 组合碰撞测试: {pos} -> {collision_desc}")
@@ -275,7 +290,7 @@ def test_collision_detection_consistency():
     print("\n=== 测试碰撞检测的一致性 ===")
 
     width, height = 8, 6
-    snake_body = [(2, 2), (3, 2), (4, 2), (4, 3), (4, 4)]
+    snake_body = [Point(2, 2), Point(3, 2), Point(4, 2), Point(4, 3), Point(4, 4)]
 
     # 多次测试同一个位置应该得到相同结果
     test_positions = [(0, 0), (4, 2), (5, 5), (3, 3)]
@@ -286,7 +301,8 @@ def test_collision_detection_consistency():
         results = []
         for _ in range(5):  # 测试5次
             try:
-                is_collision, reason = check_collision(pos, snake_body, width, height)
+                head = Point(pos[0], pos[1])
+                is_collision, reason = check_collision(head, snake_body, width, height)
                 results.append((is_collision, reason))
             except Exception as e:
                 results.append(f"Exception: {type(e).__name__}")
