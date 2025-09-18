@@ -44,50 +44,6 @@ BASE_CONFIG = {
         'use_double_dqn': True,
     },
 
-    # Rainbow DQN参数
-    'rainbow_dqn': {
-        'memory_size': 50000,
-        'batch_size': 64,
-        'gamma': 0.99,
-        'learning_rate': 1e-4,
-        'target_update_freq': 1000,
-        'use_prioritized_er': True,
-        'use_noisy_nets': True,
-        'multi_step_n': 3,
-        'per_alpha': 0.6,
-        'per_beta': 0.4,
-        'noisy_sigma_init': 0.5,
-        'hidden_size': 256,
-        'use_shared_extractor': True,
-        'use_distance_channel': True,
-        'use_danger_channel': True,
-        'use_attraction_channel': True,
-        'use_direction_channel': True,
-        'use_history_channel': True,
-        'history_length': 3,
-    },
-
-    # PPO参数
-    'ppo': {
-        'memory_size': 2048,  # PPO使用较小的buffer
-        'batch_size': 64,
-        'gamma': 0.99,
-        'gae_lambda': 0.95,
-        'clip_epsilon': 0.2,
-        'value_loss_coef': 0.5,
-        'entropy_coef': 0.01,
-        'max_grad_norm': 0.5,
-        'ppo_epochs': 4,
-        'learning_rate': 3e-4,
-        'hidden_size': 256,
-        'use_shared_extractor': True,
-        'use_distance_channel': True,
-        'use_danger_channel': True,
-        'use_attraction_channel': True,
-        'use_direction_channel': True,
-        'use_history_channel': True,
-        'history_length': 3,
-    },
 
     # 奖励函数
     'reward': {
@@ -111,7 +67,7 @@ BASE_CONFIG = {
     'device': 'auto',
 
     # 算法选择
-    'algorithm': 'dqn',  # 'dqn', 'rainbow_dqn', 'ppo'
+    'algorithm': 'dqn',  # 目前只支持DQN算法
 }
 
 
@@ -137,42 +93,6 @@ QUICK_TRAIN_CONFIG.update({
         'batch_size': 32,
         'learning_rate': 5e-4,
         'epsilon_decay': 0.99,
-    },
-    'rainbow_dqn': {
-        'memory_size': 5000,
-        'batch_size': 32,
-        'learning_rate': 5e-4,
-        'target_update_freq': 100,
-        'use_prioritized_er': True,
-        'use_noisy_nets': True,
-        'multi_step_n': 3,
-        'per_alpha': 0.6,
-        'per_beta': 0.4,
-        'noisy_sigma_init': 0.5,
-        'hidden_size': 128,
-        'use_distance_channel': False,
-        'use_danger_channel': False,
-        'use_attraction_channel': False,
-        'use_direction_channel': False,
-        'use_history_channel': False,
-    },
-    'ppo': {
-        'memory_size': 1024,
-        'batch_size': 32,
-        'gamma': 0.99,
-        'gae_lambda': 0.95,
-        'clip_epsilon': 0.2,
-        'value_loss_coef': 0.5,
-        'entropy_coef': 0.01,
-        'max_grad_norm': 0.5,
-        'ppo_epochs': 4,
-        'learning_rate': 5e-4,
-        'hidden_size': 128,
-        'use_distance_channel': False,
-        'use_danger_channel': False,
-        'use_attraction_channel': False,
-        'use_direction_channel': False,
-        'use_history_channel': False,
     },
 })
 
@@ -207,47 +127,6 @@ HIGH_PERFORMANCE_CONFIG.update({
         'epsilon_decay': 0.999,
         'use_double_dqn': True,
     },
-    'rainbow_dqn': {
-        'memory_size': 100000,
-        'batch_size': 128,
-        'gamma': 0.995,
-        'learning_rate': 5e-5,
-        'target_update_freq': 2000,
-        'use_prioritized_er': True,
-        'use_noisy_nets': True,
-        'multi_step_n': 3,
-        'per_alpha': 0.6,
-        'per_beta': 0.4,
-        'noisy_sigma_init': 0.5,
-        'hidden_size': 512,
-        'use_shared_extractor': True,
-        'use_distance_channel': True,
-        'use_danger_channel': True,
-        'use_attraction_channel': True,
-        'use_direction_channel': True,
-        'use_history_channel': True,
-        'history_length': 5,
-    },
-    'ppo': {
-        'memory_size': 4096,
-        'batch_size': 128,
-        'gamma': 0.995,
-        'gae_lambda': 0.95,
-        'clip_epsilon': 0.2,
-        'value_loss_coef': 0.5,
-        'entropy_coef': 0.01,
-        'max_grad_norm': 0.5,
-        'ppo_epochs': 8,
-        'learning_rate': 5e-5,
-        'hidden_size': 512,
-        'use_shared_extractor': True,
-        'use_distance_channel': True,
-        'use_danger_channel': True,
-        'use_attraction_channel': True,
-        'use_direction_channel': True,
-        'use_history_channel': True,
-        'history_length': 5,
-    },
     'reward': {
         'type': 'advanced',
         'config': {
@@ -276,7 +155,6 @@ EXPERIMENT_CONFIGS = {
 
     # 消融实验：不同预处理器
     'preproc_basic': BASE_CONFIG.copy() | {'preprocessor': {'type': 'basic'}},
-    'preproc_multi': BASE_CONFIG.copy() | {'preprocessor': {'type': 'multi_channel'}},
     'preproc_distance': BASE_CONFIG.copy() | {'preprocessor': {'type': 'distance'}},
 
     # 消融实验：不同游戏尺寸
@@ -291,44 +169,7 @@ EXPERIMENT_CONFIGS = {
     },
 
     # 算法对比实验
-    'rainbow_quick': QUICK_TRAIN_CONFIG.copy() | {
-        'algorithm': 'rainbow_dqn',
-        'reward': {'type': 'game_theory', 'config': {}}
-    },
-    'ppo_quick': QUICK_TRAIN_CONFIG.copy() | {
-        'algorithm': 'ppo',
-        'reward': {'type': 'game_theory', 'config': {}}
-    },
-    'rainbow_full': HIGH_PERFORMANCE_CONFIG.copy() | {
-        'algorithm': 'rainbow_dqn',
-        'reward': {'type': 'game_theory', 'config': {}}
-    },
-    'ppo_full': HIGH_PERFORMANCE_CONFIG.copy() | {
-        'algorithm': 'ppo',
-        'reward': {'type': 'game_theory', 'config': {}}
-    },
 
-    # 消融实验：不同状态表示
-    'rainbow_no_channels': QUICK_TRAIN_CONFIG.copy() | {
-        'algorithm': 'rainbow_dqn',
-        'rainbow_dqn': QUICK_TRAIN_CONFIG['rainbow_dqn'].copy() | {
-            'use_distance_channel': False,
-            'use_danger_channel': False,
-            'use_attraction_channel': False,
-            'use_direction_channel': False,
-            'use_history_channel': False,
-        }
-    },
-    'ppo_no_channels': QUICK_TRAIN_CONFIG.copy() | {
-        'algorithm': 'ppo',
-        'ppo': QUICK_TRAIN_CONFIG['ppo'].copy() | {
-            'use_distance_channel': False,
-            'use_danger_channel': False,
-            'use_attraction_channel': False,
-            'use_direction_channel': False,
-            'use_history_channel': False,
-        }
-    },
 
     # 调试配置
     'debug': {
