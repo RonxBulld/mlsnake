@@ -13,6 +13,8 @@ import numpy as np
 import time
 import os
 import json
+import curses
+import sys
 from typing import Dict, List, Optional, Any, Tuple, Callable
 from collections import deque
 import matplotlib.pyplot as plt
@@ -22,6 +24,91 @@ import pandas as pd
 from .dqn_agent import DQNAgent
 from .reward_function import create_reward_function
 from .snake_env import SnakeEnv
+
+# 导入snake_core用于curses渲染
+from snake_core import (
+    state_to_grid,
+    GameState,
+    GameStateTuple
+)
+
+
+def print_grid_curses(stdscr, grid, title="", start_y=0):
+    """在curses窗口中打印网格状态（用于训练渲染）"""
+    term_height, term_width = stdscr.getmaxyx()
+    grid_height, grid_width = grid.shape
+    y = start_y
+
+    # 检查是否超出终端边界
+    required_width = grid_width * 2 + 2  # 左右边框各1，网格每格占2字符
+    required_height = grid_height + 2 + (1 if title else 0)  # 网格 + 上下边框 + 标题
+
+    if y + required_height > term_height or required_width > term_width:
+        # 如果超出边界，只显示简单的文本信息
+        if y < term_height:
+            stdscr.addstr(y, 0, f"网格太大 ({grid_width}x{grid_height}) 无法完整显示")
+            y += 1
+            if y < term_height:
+                stdscr.addstr(y, 0, f"终端尺寸: {term_width}x{term_height}")
+        return y + 1
+
+    if title and y < term_height:
+        stdscr.addstr(y, 0, title)
+        y += 1
+
+    # 打印顶部边框
+    if y < term_height:
+        border_width = min(required_width, term_width)
+        stdscr.addstr(y, 0, "┌" + "─" * (border_width - 2) + "┐")
+        y += 1
+
+    # 打印网格内容
+    for row in range(grid_height):
+        if y >= term_height:
+            break
+        stdscr.addstr(y, 0, "│")
+        for col in range(grid_width):
+            if 1 + col * 2 + 2 > term_width:  # 确保有空间写字符
+                break
+            cell = grid[row, col]
+            if cell == GameState.EMPTY.value:
+                stdscr.addstr(y, 1 + col * 2, "  ")
+            elif cell == GameState.SNAKE_BODY.value:
+                stdscr.addstr(y, 1 + col * 2, "░░")
+            elif cell == GameState.SNAKE_HEAD.value:
+                stdscr.addstr(y, 1 + col * 2, "██")
+            elif cell == GameState.FOOD.value:
+                stdscr.addstr(y, 1 + col * 2, "🍎")
+
+        if 1 + grid_width * 2 < term_width:
+            stdscr.addstr(y, 1 + grid_width * 2, "│")
+        y += 1
+
+    # 打印底部边框
+    if y < term_height:
+        border_width = min(required_width, term_width)
+        stdscr.addstr(y, 0, "└" + "─" * (border_width - 2) + "┘")
+        y += 1
+
+    return y
+
+
+def print_training_info_curses(stdscr, episode, score, steps, total_reward, epsilon, recent_avg_score, start_y):
+    """在curses窗口中打印训练信息"""
+    term_height, term_width = stdscr.getmaxyx()
+
+    if start_y < term_height:
+        info_text = f"Episode: {episode:4d} | 分数: {score:3.0f} | 步数: {steps:4d} | 奖励: {total_reward:6.1f}"
+        stdscr.addstr(start_y, 0, info_text[:term_width-1])
+
+    if start_y + 1 < term_height:
+        info_text2 = f"ε: {epsilon:.3f} | 近期平均: {recent_avg_score:4.1f}"
+        stdscr.addstr(start_y + 1, 0, info_text2[:term_width-1])
+
+    if start_y + 2 < term_height:
+        stdscr.addstr(start_y + 2, 0, "训练中... 按 Ctrl+C 停止")
+
+    return start_y + 4
 
 
 class AdvancedTrainingManager:
@@ -46,6 +133,7 @@ class AdvancedTrainingManager:
         device: str = 'auto',
         log_dir: str = './logs',
         render: bool = False,
+        render_delay: float = 0.3,
         **algorithm_kwargs
     ):
         """
@@ -65,6 +153,7 @@ class AdvancedTrainingManager:
             device: 计算设备
             log_dir: 日志目录
             render: 是否渲染游戏界面
+            render_delay: 渲染延时时间（秒）
             **algorithm_kwargs: DQN算法参数
         """
         self.algorithm = algorithm
@@ -76,21 +165,28 @@ class AdvancedTrainingManager:
         self.eval_episodes = eval_episodes
         self.device = device
         self.render = render
+        self.render_delay = render_delay
 
         # 创建目录
         self.log_dir = log_dir
         os.makedirs(log_dir, exist_ok=True)
 
         # 创建Snake环境（使用标准Gymnasium接口）
+        # 注意：当使用curses渲染时，我们不使用SnakeEnv的内置渲染，而是手动获取游戏状态进行渲染
         self.env = SnakeEnv(
             width=width,
             height=height,
             max_steps=max_steps_per_episode,
             reward_type=reward_type,
             preprocessor_type=preprocessor_type,
-            render_mode='human' if render else None,  # 根据render参数设置渲染模式
+            render_mode=None,  # 禁用SnakeEnv的内置渲染
             **(reward_config or {})
         )
+
+        # curses渲染相关
+        self.use_curses_render = render
+        self.stdscr = None  # curses窗口对象
+        self.curses_initialized = False
 
         # 初始化奖励函数（用于兼容性，但主要使用环境中的）
         self.reward_function = create_reward_function(reward_type, reward_config)
@@ -168,6 +264,87 @@ class AdvancedTrainingManager:
             **optimized_params
         )
 
+    def _init_curses(self):
+        """初始化curses环境"""
+        if not self.use_curses_render:
+            return
+
+        try:
+            self.stdscr = curses.initscr()
+            curses.noecho()  # 不回显输入
+            curses.cbreak()  # 立即响应按键
+            self.stdscr.keypad(True)  # 启用特殊键
+            self.stdscr.nodelay(True)  # 非阻塞输入
+            curses.curs_set(0)  # 隐藏光标
+            self.curses_initialized = True
+        except Exception as e:
+            print(f"⚠️ 警告: 初始化curses失败: {e}")
+            print("将使用文本模式渲染...")
+            self.use_curses_render = False
+
+    def _cleanup_curses(self):
+        """清理curses环境"""
+        if self.curses_initialized and self.stdscr:
+            try:
+                curses.nocbreak()
+                self.stdscr.keypad(False)
+                curses.echo()
+                curses.endwin()
+            except:
+                pass  # 忽略清理过程中的错误
+            self.curses_initialized = False
+
+    def _render_with_curses(self, episode, score, steps, total_reward, epsilon, recent_avg_score):
+        """使用curses渲染当前训练状态"""
+        if not self.use_curses_render or not self.curses_initialized or not self.stdscr:
+            return
+
+        try:
+            self.stdscr.clear()
+
+            # 获取当前游戏状态
+            # 注意：我们需要从SnakeEnv中获取内部状态，但SnakeEnv可能没有公开这些信息
+            # 这里我们先使用简单的文本渲染作为备选方案
+
+            # 显示标题
+            title = f"🐍 DQN训练 - Episode {episode}"
+            y = print_grid_curses(self.stdscr, self._get_current_grid(), title)
+
+            # 显示训练信息
+            print_training_info_curses(
+                self.stdscr, episode, score, steps, total_reward,
+                epsilon, recent_avg_score, y
+            )
+
+            self.stdscr.refresh()
+
+            # 添加延时以便观察每一步的变化
+            time.sleep(self.render_delay)
+
+        except Exception as e:
+            # 如果渲染失败，静默处理
+            pass
+
+    def _get_current_grid(self):
+        """获取当前游戏状态的网格表示"""
+        try:
+            # 从SnakeEnv获取当前的游戏状态
+            if hasattr(self.env, 'game_state') and self.env.game_state is not None:
+                # 将游戏状态转换为网格
+                grid = state_to_grid(self.width, self.height,
+                                   self.env.game_state.snake_body,
+                                   self.env.game_state.head,
+                                   self.env.game_state.food)
+                return grid
+            else:
+                # 如果游戏状态不可用，返回空网格
+                import numpy as np
+                return np.zeros((self.height, self.width), dtype=int)
+        except Exception as e:
+            # 如果获取失败，返回空网格
+            import numpy as np
+            return np.zeros((self.height, self.width), dtype=int)
+
     def train(self) -> Dict[str, Any]:
         """
         执行训练过程
@@ -176,19 +353,25 @@ class AdvancedTrainingManager:
             训练结果统计
         """
         self.start_time = time.time()
+
+        # 初始化curses渲染（如果启用）
+        self._init_curses()
+
         print(f"🚀 开始 {self.algorithm.upper()} 训练")
         print(f"   网格尺寸: {self.width}x{self.height}")
         print(f"   最大轮数: {self.max_episodes}")
         print(f"   奖励函数: {type(self.reward_function).__name__}")
         print(f"   状态预处理器: {type(self.state_preprocessor).__name__}")
         print(f"   计算设备: {self.device}")
+        if self.use_curses_render:
+            print("   渲染模式: 终端curses界面")
         print("=" * 60)
 
         for episode in range(self.max_episodes):
             self.current_episode = episode
 
             # 执行一轮训练
-            episode_stats = self._train_episode(self.render)
+            episode_stats = self._train_episode()
 
             # 更新统计信息
             self._update_training_stats(episode_stats)
@@ -232,13 +415,17 @@ class AdvancedTrainingManager:
                       f"最高分数: {eval_stats['max_score']} | "
                       f"评估轮数: {self.eval_episodes}")
         training_time = time.time() - self.start_time
+
+        # 清理curses环境
+        self._cleanup_curses()
+
         print(f"\n✅ 训练完成！总时间: {training_time:.2f}秒")
         print(f"   平均分数: {np.mean(self.training_stats['scores']):.2f}")
         print(f"   最高分数: {max(self.training_stats['scores'])}")
 
         return self.get_training_summary()
 
-    def _train_episode(self, render: bool = False) -> Dict[str, Any]:
+    def _train_episode(self) -> Dict[str, Any]:
         """训练单个episode - 使用SnakeEnv"""
         # 重置环境
         obs, info = self.env.reset()
@@ -264,9 +451,21 @@ class AdvancedTrainingManager:
             # 执行动作（使用SnakeEnv的标准step接口）
             next_obs, reward, terminated, truncated, info = self.env.step(action)
 
-            # 如果启用渲染，调用render方法
+            # 如果启用渲染，使用curses渲染
             if self.render:
-                self.env.render()
+                # 计算近期平均分数用于显示
+                recent_window = min(20, len(self.training_stats['scores']))
+                recent_scores = self.training_stats['scores'][-recent_window:] if self.training_stats['scores'] else [0]
+                recent_avg_score = np.mean(recent_scores)
+
+                # 获取epsilon值
+                epsilon = getattr(self.agent, 'epsilon', 0)
+
+                # 使用curses渲染
+                self._render_with_curses(
+                    self.current_episode, episode_stats['score'], episode_stats['steps'],
+                    episode_stats['total_reward'], epsilon, recent_avg_score
+                )
 
             # 存储经验
             done = terminated or truncated

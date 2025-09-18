@@ -177,6 +177,8 @@ def parse_args():
 
     parser.add_argument('--render', action='store_true',
                        help='训练时渲染游戏过程')
+    parser.add_argument('--render-delay', type=float, default=0.3,
+                       help='渲染延时时间（秒，默认0.3秒）')
     parser.add_argument('--no-render', action='store_true',
                        help='评估时不渲染')
 
@@ -313,6 +315,7 @@ def run_training(config: dict, args):
         device=config['device'],
         log_dir=config['dirs']['log_dir'],
         render=args.render,  # 传递render参数
+        render_delay=args.render_delay,  # 传递渲染延时参数
         **config['dqn']  # DQN算法参数
     )
 

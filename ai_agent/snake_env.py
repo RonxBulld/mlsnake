@@ -19,6 +19,22 @@ from .reward_function import create_reward_function
 from .state_preprocessing import create_preprocessor
 
 
+def _has_gui_support() -> bool:
+    """
+    检测OpenCV是否支持GUI功能
+
+    Returns:
+        bool: 如果支持GUI功能返回True，否则返回False
+    """
+    try:
+        # 尝试调用一个需要GUI支持的函数
+        cv2.namedWindow('test', cv2.WINDOW_NORMAL)
+        cv2.destroyWindow('test')
+        return True
+    except cv2.error:
+        return False
+
+
 class SnakeEnv(gym.Env):
     """
     贪吃蛇游戏环境
@@ -80,6 +96,9 @@ class SnakeEnv(gym.Env):
         # 渲染设置
         self.render_mode = render_mode
         self.screen = None
+
+        # 检测OpenCV GUI支持
+        self._gui_supported = _has_gui_support()
 
         # 游戏状态
         self.game_state = None  # GameStateTuple
@@ -267,12 +286,17 @@ class SnakeEnv(gym.Env):
                           interpolation=cv2.INTER_NEAREST)
 
         if self.render_mode == 'human':
-            if self.screen is None:
-                cv2.namedWindow('Snake Game', cv2.WINDOW_NORMAL)
-                self.screen = True
+            if not self._gui_supported:
+                # 如果不支持GUI，自动切换到ansi模式
+                print("警告: OpenCV不支持GUI功能，自动切换到文本渲染模式")
+                self.render_mode = 'ansi'
+            else:
+                if self.screen is None:
+                    cv2.namedWindow('Snake Game', cv2.WINDOW_NORMAL)
+                    self.screen = True
 
-            cv2.imshow('Snake Game', image)
-            cv2.waitKey(100)  # 等待100ms
+                cv2.imshow('Snake Game', image)
+                cv2.waitKey(100)  # 等待100ms
 
         elif self.render_mode == 'rgb_array':
             return image
@@ -297,7 +321,7 @@ class SnakeEnv(gym.Env):
 
     def close(self):
         """关闭环境"""
-        if self.screen is not None:
+        if self.screen is not None and self._gui_supported:
             cv2.destroyAllWindows()
             self.screen = None
 
