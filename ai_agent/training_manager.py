@@ -437,12 +437,23 @@ class TrainingManager:
                     recent_rewards = self.episode_rewards[-window_size:] if self.episode_rewards else [0]
                     recent_scores = self.episode_scores[-window_size:] if self.episode_scores else [0]
 
+                    # 构建原因信息部分
+                    reason_info = ""
+                    if episode_stats.get('game_over_reason'):
+                        reason_desc = {
+                            'hit_wall': '撞墙',
+                            'hit_self': '撞到自己',
+                            'starvation': '长时间未进食'
+                        }.get(episode_stats['game_over_reason'], episode_stats['game_over_reason'])
+                        reason_info = f" | 结束原因: {reason_desc}"
+
                     print(f"📊 Episode {episode+1:5d} | "
                           f"当前分数: {self.episode_scores[-1] if self.episode_scores else 0:3.0f} | "
+                          f"步数: {episode_stats['steps']:4d} | "
                           f"平均奖励: {np.mean(recent_rewards):+7.2f} | "
                           f"平均分数: {np.mean(recent_scores):5.2f} | "
                           f"ε: {self.agent.epsilon:.3f} | "
-                          f"用时: {elapsed_time/60:.1f}min")
+                          f"用时: {elapsed_time/60:.1f}min{reason_info}")
 
                 # 定期评估
                 if (episode + 1) % self.eval_freq == 0:

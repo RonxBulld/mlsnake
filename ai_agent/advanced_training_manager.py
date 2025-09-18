@@ -101,10 +101,11 @@ class AdvancedTrainingManager:
             'episodes': [],
             'scores': [],
             'rewards': [],
+            'lengths': [],  # 添加episode lengths
             'losses': [],
             'epsilons': [],
-            'evaluation_scores': [],
-            'evaluation_rewards': []
+            'eval_scores': [],  # 统一字段名称
+            'eval_rewards': []   # 统一字段名称
         }
 
         # 训练状态
@@ -176,23 +177,31 @@ class AdvancedTrainingManager:
             # 更新统计信息
             self._update_training_stats(episode_stats)
 
-            # 定期进度提示（更频繁）
-            if episode % min(25, max(1, self.eval_freq // 4)) == 0:
+            # 定期进度提示（每一局都打印）
+            if True:
                 elapsed_time = time.time() - self.start_time
-                recent_scores = self.training_stats['scores'][-25:] if len(self.training_stats['scores']) >= 25 else self.training_stats['scores']
-                recent_rewards = self.training_stats['rewards'][-25:] if len(self.training_stats['rewards']) >= 25 else self.training_stats['rewards']
+                # 使用最近50个episode的数据进行平均，与TrainingManager保持一致
+                window_size = min(50, len(self.training_stats['scores']))
+                recent_scores = self.training_stats['scores'][-window_size:] if self.training_stats['scores'] else [0]
+                recent_rewards = self.training_stats['rewards'][-window_size:] if self.training_stats['rewards'] else [0]
+
+                # 构建原因信息部分
+                reason_info = ""
+                if episode_stats.get('reason_desc'):
+                    reason_info = f" | 结束原因: {episode_stats['reason_desc']}"
 
                 print(f"📊 Episode {episode:4d} | 分数: {episode_stats['score']:3.0f} | "
+                      f"步数: {episode_stats['steps']:4d} | "
                       f"奖励: {np.mean(recent_rewards):6.1f} | "
                       f"平均分数: {np.mean(recent_scores):4.1f} | "
                       f"ε: {getattr(self.agent, 'epsilon', 0):.3f} | "
-                      f"用时: {elapsed_time/60:.1f}min")
+                      f"用时: {elapsed_time/60:.1f}min{reason_info}")
 
             # 定期评估
             if episode % self.eval_freq == 0:
                 eval_stats = self._evaluate_agent()
-                self.training_stats['evaluation_scores'].append(eval_stats['mean_score'])
-                self.training_stats['evaluation_rewards'].append(eval_stats['mean_reward'])
+                self.training_stats['eval_scores'].append(eval_stats['mean_score'])
+                self.training_stats['eval_rewards'].append(eval_stats['mean_reward'])
 
                 print(f"🔍 评估结果 | 平均分数: {eval_stats['mean_score']:4.1f} | "
                       f"最高分数: {eval_stats['max_score']} | "
@@ -317,6 +326,16 @@ class AdvancedTrainingManager:
 
             # 检查游戏结束
             if game_over:
+                # 将游戏结束原因添加到统计信息中
+                if reason:
+                    reason_desc = {
+                        'hit_wall': '撞墙',
+                        'hit_self': '撞到自己',
+                        'starvation': '长时间未进食'
+                    }.get(reason, reason)
+                    episode_stats['reason_desc'] = reason_desc
+                else:
+                    episode_stats['reason_desc'] = None
                 break
 
         # DQN算法在episode结束时训练
@@ -428,6 +447,7 @@ class AdvancedTrainingManager:
         self.training_stats['episodes'].append(self.current_episode)
         self.training_stats['scores'].append(episode_stats['score'])
         self.training_stats['rewards'].append(episode_stats['total_reward'])
+        self.training_stats['lengths'].append(episode_stats['steps'])  # 保存episode长度
 
         if episode_stats['loss'] is not None:
             self.training_stats['losses'].append(episode_stats['loss'])
@@ -526,7 +546,7 @@ class AdvancedTrainingManager:
                 'std': float(np.std(rewards[-100:])),
                 'max': float(max(rewards))
             },
-            'evaluation_scores': self.training_stats.get('evaluation_scores', []),
+            'evaluation_scores': self.training_stats.get('eval_scores', []),
             'agent_stats': self.agent.get_stats() if hasattr(self.agent, 'get_stats') else {}
         }
 

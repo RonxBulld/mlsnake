@@ -8,10 +8,25 @@
 - 模型对比分析
 """
 
+import os
+os.environ['QT_QPA_PLATFORM'] = 'offscreen'
+
 import torch
 import numpy as np
+import matplotlib
+matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 from typing import Dict, List, Any, Optional, Tuple, Union
+
+# 简化的matplotlib配置
+plt.rcParams.update({
+    'font.size': 10,
+    'axes.titlesize': 12,
+    'axes.labelsize': 10,
+    'xtick.labelsize': 9,
+    'ytick.labelsize': 9,
+    'axes.unicode_minus': False
+})
 import pandas as pd
 import time
 import os
@@ -426,7 +441,7 @@ class TrainingVisualizer:
             ma_window = min(100, len(rewards) // 10)
             ma_rewards = pd.Series(rewards).rolling(window=ma_window).mean()
             axes[0, 0].plot(ma_rewards, color='red', linewidth=2, label=f'MA({ma_window})')
-        axes[0, 0].set_title('训练奖励')
+        axes[0, 0].set_title('Training Rewards')
         axes[0, 0].set_xlabel('Episode')
         axes[0, 0].set_ylabel('Reward')
         axes[0, 0].legend()
@@ -437,7 +452,7 @@ class TrainingVisualizer:
         if len(scores) > 100:
             ma_scores = pd.Series(scores).rolling(window=ma_window).mean()
             axes[0, 1].plot(ma_scores, color='red', linewidth=2, label=f'MA({ma_window})')
-        axes[0, 1].set_title('训练分数')
+        axes[0, 1].set_title('Training Scores')
         axes[0, 1].set_xlabel('Episode')
         axes[0, 1].set_ylabel('Score')
         axes[0, 1].legend()
@@ -445,7 +460,7 @@ class TrainingVisualizer:
 
         # 长度曲线
         axes[1, 0].plot(lengths, alpha=0.7, color='green', label='Episode Length')
-        axes[1, 0].set_title('游戏长度')
+        axes[1, 0].set_title('Episode Lengths')
         axes[1, 0].set_xlabel('Episode')
         axes[1, 0].set_ylabel('Steps')
         axes[1, 0].grid(True, alpha=0.3)
@@ -453,14 +468,14 @@ class TrainingVisualizer:
         # 损失曲线或评估分数
         if losses and len(losses) > 0:
             axes[1, 1].plot(losses, alpha=0.7, color='red', label='Training Loss')
-            axes[1, 1].set_title('训练损失')
+            axes[1, 1].set_title('Training Loss')
             axes[1, 1].set_xlabel('Training Step')
             axes[1, 1].set_ylabel('Loss')
         elif eval_scores:
             eval_episodes = range(len(eval_scores))
             axes[1, 1].plot(eval_episodes, eval_scores, 'o-', color='purple',
                            label='Evaluation Score')
-            axes[1, 1].set_title('评估分数')
+            axes[1, 1].set_title('Evaluation Scores')
             axes[1, 1].set_xlabel('Evaluation Episode')
             axes[1, 1].set_ylabel('Mean Score')
 
