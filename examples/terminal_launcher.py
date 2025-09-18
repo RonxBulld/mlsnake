@@ -32,6 +32,8 @@ from snake_core import (
     generate_random_food,
     state_to_grid,
     GameState,
+    GameStateTuple,
+    Point,
     get_new_direction
 )
 
@@ -268,7 +270,8 @@ def game_loop(stdscr):
     game_speed = 0.15  # 游戏速度（秒每步）
 
     # 初始化游戏状态
-    grid = create_initial_state(width, height)
+    state = create_initial_state(width, height)
+    grid = state_to_grid(width, height, state.snake_body, state.head, state.food)
     direction = 'right'  # 初始朝向
     steps = 0
     score = 0
@@ -314,8 +317,10 @@ def game_loop(stdscr):
                     action = 'straight'  # 已经在正确方向
 
             # 执行游戏步骤
-            new_grid, game_over, reason = snake_game_step(
-                grid=grid,
+            new_state, game_over, reason = snake_game_step(
+                state=state,
+                width=width,
+                height=height,
                 direction=direction,
                 action=action,
                 steps=steps,
@@ -328,24 +333,22 @@ def game_loop(stdscr):
             direction = get_new_direction(direction, action)
 
             # 注意：snake_game_step已经处理了食物检测和蛇身增长
-            # 我们需要生成新食物并更新分数
-            old_body = grid_to_state(grid)[0]
-            new_body = grid_to_state(new_grid)[0]
-
-            # 如果蛇身长度增加了，说明吃到了食物
-            if len(new_body) > len(old_body):
+            # 我们需要检查是否需要生成新食物
+            if new_state.food is None:
+                # 食物被吃掉了，需要生成新食物
                 score += 1
                 last_food_steps = 0
                 # 生成新食物位置
-                new_food_pos = generate_random_food(new_grid)
-                if new_food_pos != (-1, -1):
-                    new_body, new_head, _ = grid_to_state(new_grid)
-                    new_grid = state_to_grid(width, height, new_body, new_head, new_food_pos)
+                new_food_pos = generate_random_food(new_state, width, height)
+                if new_food_pos != Point(-1, -1):
+                    # 更新状态中的食物位置
+                    new_state = GameStateTuple(snake_body=new_state.snake_body, food=new_food_pos)
             else:
                 last_food_steps += 1
 
             steps += 1
-            grid = new_grid
+            state = new_state
+            grid = state_to_grid(width, height, state.snake_body, state.head, state.food)
             last_move_time = current_time
 
             # 检查游戏结束

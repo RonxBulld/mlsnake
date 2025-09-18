@@ -45,6 +45,7 @@ class AdvancedTrainingManager:
         preprocessor_type: str = 'basic',
         device: str = 'auto',
         log_dir: str = './logs',
+        render: bool = False,
         **algorithm_kwargs
     ):
         """
@@ -63,6 +64,7 @@ class AdvancedTrainingManager:
             preprocessor_type: 状态预处理器类型 ('basic', 'distance', 'vision')
             device: 计算设备
             log_dir: 日志目录
+            render: 是否渲染游戏界面
             **algorithm_kwargs: DQN算法参数
         """
         self.algorithm = algorithm
@@ -73,6 +75,7 @@ class AdvancedTrainingManager:
         self.eval_freq = eval_freq
         self.eval_episodes = eval_episodes
         self.device = device
+        self.render = render
 
         # 创建目录
         self.log_dir = log_dir
@@ -85,7 +88,7 @@ class AdvancedTrainingManager:
             max_steps=max_steps_per_episode,
             reward_type=reward_type,
             preprocessor_type=preprocessor_type,
-            render_mode=None,  # 训练时不渲染
+            render_mode='human' if render else None,  # 根据render参数设置渲染模式
             **(reward_config or {})
         )
 
@@ -165,12 +168,9 @@ class AdvancedTrainingManager:
             **optimized_params
         )
 
-    def train(self, render: bool = False) -> Dict[str, Any]:
+    def train(self) -> Dict[str, Any]:
         """
         执行训练过程
-
-        Args:
-            render: 是否渲染游戏界面
 
         Returns:
             训练结果统计
@@ -188,7 +188,7 @@ class AdvancedTrainingManager:
             self.current_episode = episode
 
             # 执行一轮训练
-            episode_stats = self._train_episode(render)
+            episode_stats = self._train_episode(self.render)
 
             # 更新统计信息
             self._update_training_stats(episode_stats)
@@ -263,6 +263,10 @@ class AdvancedTrainingManager:
 
             # 执行动作（使用SnakeEnv的标准step接口）
             next_obs, reward, terminated, truncated, info = self.env.step(action)
+
+            # 如果启用渲染，调用render方法
+            if self.render:
+                self.env.render()
 
             # 存储经验
             done = terminated or truncated

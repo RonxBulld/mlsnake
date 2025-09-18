@@ -312,6 +312,7 @@ def run_training(config: dict, args):
         preprocessor_type=config['preprocessor']['type'],
         device=config['device'],
         log_dir=config['dirs']['log_dir'],
+        render=args.render,  # 传递render参数
         **config['dqn']  # DQN算法参数
     )
 
