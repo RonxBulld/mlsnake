@@ -12,8 +12,8 @@ from typing import Dict, Any, Tuple, Optional, Union
 import cv2
 
 from snake_core import (
-    create_initial_state, snake_game_step, grid_to_state,
-    state_to_grid, generate_random_food, GameState
+    create_initial_state, snake_game_step, generate_random_food,
+    GameState, GameStateTuple
 )
 from .reward_function import create_reward_function
 from .state_preprocessing import create_preprocessor
@@ -82,7 +82,7 @@ class SnakeEnv(gym.Env):
         self.screen = None
 
         # 游戏状态
-        self.grid_state = None
+        self.game_state = None  # GameStateTuple
         self.direction = 'right'
         self.score = 0
         self.last_food_steps = 0
@@ -110,7 +110,7 @@ class SnakeEnv(gym.Env):
         super().reset(seed=seed)
 
         # 初始化游戏状态
-        self.grid_state = create_initial_state(self.width, self.height)
+        self.game_state = create_initial_state(self.width, self.height)
         self.direction = 'right'
         self.current_step = 0
         self.score = 0
@@ -124,7 +124,7 @@ class SnakeEnv(gym.Env):
         info = {
             'score': self.score,
             'step': self.current_step,
-            'snake_length': 1  # 初始蛇长度
+            'snake_length': len(self.game_state.snake_body) + 1  # 蛇头 + 蛇身
         }
 
         return observation, info
@@ -146,14 +146,14 @@ class SnakeEnv(gym.Env):
         action_names = ['left', 'right', 'straight']
         action_name = action_names[action]
 
-        # 获取当前状态信息（用于奖励计算）
-        snake_body, snake_head, food = grid_to_state(self.grid_state)
-        prev_score = self.score
-        prev_length = len(snake_body) + 1  # 蛇头 + 蛇身
+        # 保存当前状态用于比较
+        old_body_length = len(self.game_state.snake_body)
 
         # 执行游戏步骤
-        new_grid, game_over, reason = snake_game_step(
-            grid=self.grid_state,
+        new_state, game_over, reason = snake_game_step(
+            state=self.game_state,
+            width=self.width,
+            height=self.height,
             direction=self.direction,
             action=action_name,
             steps=self.current_step,
@@ -163,16 +163,14 @@ class SnakeEnv(gym.Env):
         )
 
         # 更新状态
-        self.grid_state = new_grid
-        new_snake_body, new_snake_head, new_food = grid_to_state(new_grid)
+        self.game_state = new_state
 
-        # 更新方向（这里简化处理，实际应该根据动作计算新方向）
-        # 为了完整性，应该调用get_new_direction函数
+        # 更新方向
         from snake_core import get_new_direction
         self.direction = get_new_direction(self.direction, action_name)
 
         # 检查是否吃到食物
-        ate_food = len(new_snake_body) > len(snake_body)
+        ate_food = len(new_state.snake_body) > old_body_length
         if ate_food:
             self.score += 1
             self.last_food_steps = 0
@@ -186,9 +184,9 @@ class SnakeEnv(gym.Env):
             'game_over': game_over,
             'reason': reason,
             'ate_food': ate_food,
-            'snake_head': new_snake_head,
-            'snake_body': new_snake_body,
-            'food': new_food,
+            'snake_head': new_state.snake_head,
+            'snake_body': new_state.snake_body,
+            'food': new_state.food,
             'width': self.width,
             'height': self.height,
             'steps': self.current_step
@@ -207,7 +205,7 @@ class SnakeEnv(gym.Env):
         info = {
             'score': self.score,
             'step': self.current_step,
-            'snake_length': len(new_snake_body) + 1,
+            'snake_length': len(new_state.snake_body) + 1,
             'ate_food': ate_food,
             'game_over_reason': reason,
             'direction': self.direction,
@@ -223,14 +221,11 @@ class SnakeEnv(gym.Env):
         Returns:
             观察数组
         """
-        # 从网格状态提取信息
-        snake_body, snake_head, food = grid_to_state(self.grid_state)
-
         # 构建状态字典
         state_dict = {
-            'snake_body': snake_body,
-            'snake_head': snake_head,
-            'food': food,
+            'snake_body': self.game_state.snake_body,
+            'snake_head': self.game_state.snake_head,
+            'food': self.game_state.food,
             'direction': self.direction,
             'width': self.width,
             'height': self.height
@@ -251,13 +246,18 @@ class SnakeEnv(gym.Env):
         if self.render_mode is None:
             return None
 
+        # 将游戏状态转换为网格用于渲染
+        from snake_core import state_to_grid
+        grid = state_to_grid(self.width, self.height, self.game_state.snake_body,
+                           self.game_state.snake_head, self.game_state.food)
+
         # 创建RGB图像
         image = np.zeros((self.height, self.width, 3), dtype=np.uint8)
 
         # 填充颜色
         for y in range(self.height):
             for x in range(self.width):
-                value = self.grid_state[y, x]
+                value = grid[y, x]
                 color = self.colors.get(value, (255, 255, 255))  # 默认白色
                 image[y, x] = color
 
@@ -290,7 +290,7 @@ class SnakeEnv(gym.Env):
             for y in range(self.height):
                 row = ""
                 for x in range(self.width):
-                    value = self.grid_state[y, x]
+                    value = grid[y, x]
                     row += symbols.get(value, '?')
                 print(row)
             print(f"分数: {self.score} | 步数: {self.current_step}")

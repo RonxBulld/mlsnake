@@ -8,7 +8,7 @@
 import numpy as np
 import torch
 from typing import Dict, Tuple, Optional, List, Any, Union
-from snake_core import state_to_grid, GameState
+from snake_core import GameState, Point
 
 
 class StatePreprocessor:
@@ -78,107 +78,41 @@ class BasicGridPreprocessor(StatePreprocessor):
                 - 'food': 食物坐标
 
         Returns:
-            网格张量，形状 (1, height, width)
+            二维网格张量，形状 (height, width)
+            值编码:
+            0: 空地
+            1: 蛇身
+            2: 蛇头
+            3: 食物
         """
+        # 创建网格
+        grid = np.zeros((self.height, self.width), dtype=np.float32)
+
         snake_body = state.get('snake_body', [])
         snake_head = state.get('snake_head')
         food = state.get('food')
 
-        # 使用snake_core的state_to_grid函数
-        grid = state_to_grid(self.width, self.height, snake_body, snake_head, food)
-
-        # 转换为张量并添加批次和通道维度
-        grid_tensor = torch.FloatTensor(grid).unsqueeze(0)  # (1, height, width)
-
-        return grid_tensor
-
-    def get_output_shape(self) -> Tuple[int, ...]:
-        return (1, self.height, self.width)
-
-
-class MultiChannelPreprocessor(StatePreprocessor):
-    """
-    多通道预处理器
-
-    将游戏状态分解为多个二进制通道：
-    - 通道0: 蛇头位置 (1: 是蛇头, 0: 不是)
-    - 通道1: 蛇身位置 (1: 是蛇身, 0: 不是)
-    - 通道2: 食物位置 (1: 是食物, 0: 不是)
-    - 通道3: 危险区域 (1: 危险, 0: 安全)
-
-    输出形状: (4, height, width)
-    """
-
-    def __init__(self, width: int, height: int):
-        super().__init__(width, height)
-
-    def preprocess(self, state: Dict[str, Any]) -> torch.Tensor:
-        """
-        转换为多通道格式
-
-        Args:
-            state: 游戏状态字典
-
-        Returns:
-            多通道张量，形状 (4, height, width)
-        """
-        snake_body = state.get('snake_body', [])
-        snake_head = state.get('snake_head')
-        food = state.get('food')
-
-        # 创建4个通道
-        channels = np.zeros((4, self.height, self.width), dtype=np.float32)
-
-        # 通道0: 蛇头
-        if snake_head:
-            x, y = snake_head
-            if 0 <= x < self.width and 0 <= y < self.height:
-                channels[0, y, x] = 1.0
-
-        # 通道1: 蛇身
+        # 放置蛇身
         for x, y in snake_body:
             if 0 <= x < self.width and 0 <= y < self.height:
-                channels[1, y, x] = 1.0
+                grid[y, x] = 1.0  # 蛇身
 
-        # 通道2: 食物
+        # 放置食物
         if food:
             x, y = food
             if 0 <= x < self.width and 0 <= y < self.height:
-                channels[2, y, x] = 1.0
+                grid[y, x] = 3.0  # 食物
 
-        # 通道3: 危险区域 (蛇头周围的潜在危险)
-        channels[3] = self._create_danger_channel(snake_head, snake_body)
-
-        return torch.FloatTensor(channels)
-
-    def _create_danger_channel(self, snake_head: Optional[Tuple[int, int]],
-                              snake_body: List[Tuple[int, int]]) -> np.ndarray:
-        """创建危险区域通道"""
-        danger = np.zeros((self.height, self.width), dtype=np.float32)
-
-        if snake_head is None:
-            return danger
-
-        hx, hy = snake_head
-        occupied = set(snake_body)
+        # 放置蛇头（最后放置，覆盖其他元素）
         if snake_head:
-            occupied.add(snake_head)
+            x, y = snake_head
+            if 0 <= x < self.width and 0 <= y < self.height:
+                grid[y, x] = 2.0  # 蛇头
 
-        # 标记蛇头周围的危险位置
-        directions = [(-1, 0), (1, 0), (0, -1), (0, 1)]  # 上下左右
-
-        for dx, dy in directions:
-            nx, ny = hx + dx, hy + dy
-            if 0 <= nx < self.width and 0 <= ny < self.height:
-                if (nx, ny) in occupied:
-                    danger[ny, nx] = 1.0  # 蛇身是确定危险
-                else:
-                    danger[ny, nx] = 0.5  # 空白区域是潜在危险
-
-        return danger
+        return torch.FloatTensor(grid)
 
     def get_output_shape(self) -> Tuple[int, ...]:
-        return (4, self.height, self.width)
+        return (self.height, self.width)
 
 
 class DistanceBasedPreprocessor(StatePreprocessor):
@@ -282,8 +216,30 @@ class VisionBasedPreprocessor(StatePreprocessor):
         food = state.get('food')
         direction = state.get('direction', 'right')
 
-        # 首先创建完整网格
-        full_grid = state_to_grid(self.width, self.height, snake_body, snake_head, food)
+        # 首先创建完整网格（本地实现）
+        full_grid = np.zeros((self.height, self.width), dtype=np.int32)
+
+        # 辅助函数：获取坐标
+        def get_coords(pos):
+            return (pos.x, pos.y) if hasattr(pos, 'x') else (pos[0], pos[1])
+
+        # 放置蛇身
+        for body_part in snake_body:
+            x, y = get_coords(body_part)
+            if 0 <= x < self.width and 0 <= y < self.height:
+                full_grid[y, x] = GameState.SNAKE_BODY.value
+
+        # 放置食物
+        if food is not None:
+            x, y = get_coords(food)
+            if 0 <= x < self.width and 0 <= y < self.height:
+                full_grid[y, x] = GameState.FOOD.value
+
+        # 最后放置蛇头
+        if snake_head is not None:
+            x, y = get_coords(snake_head)
+            if 0 <= x < self.width and 0 <= y < self.height:
+                full_grid[y, x] = GameState.SNAKE_HEAD.value
 
         # 创建4个通道的视野
         channels = np.zeros((4, self.vision_size, self.vision_size), dtype=np.float32)
@@ -371,7 +327,6 @@ def create_preprocessor(preprocessor_type: str, width: int, height: int,
     Args:
         preprocessor_type: 预处理器类型
             - 'basic': 基础网格预处理器
-            - 'multi_channel': 多通道预处理器
             - 'distance': 距离基础预处理器
             - 'vision': 视野基础预处理器
         width: 游戏区域宽度
@@ -383,8 +338,6 @@ def create_preprocessor(preprocessor_type: str, width: int, height: int,
     """
     if preprocessor_type == 'basic':
         return BasicGridPreprocessor(width, height)
-    elif preprocessor_type == 'multi_channel':
-        return MultiChannelPreprocessor(width, height)
     elif preprocessor_type == 'distance':
         return DistanceBasedPreprocessor(width, height)
     elif preprocessor_type == 'vision':
@@ -398,9 +351,9 @@ def create_preprocessor(preprocessor_type: str, width: int, height: int,
 if __name__ == "__main__":
     # 测试状态
     test_state = {
-        'snake_body': [(5, 5), (5, 4), (5, 3)],
-        'snake_head': (5, 6),
-        'food': (8, 8),
+        'snake_body': [Point(5, 5), Point(5, 4), Point(5, 3)],
+        'snake_head': Point(5, 6),
+        'food': Point(8, 8),
         'direction': 'up',
         'width': 10,
         'height': 10
@@ -409,7 +362,6 @@ if __name__ == "__main__":
     # 测试不同预处理器
     preprocessors = [
         ('basic', create_preprocessor('basic', 10, 10)),
-        ('multi_channel', create_preprocessor('multi_channel', 10, 10)),
         ('distance', create_preprocessor('distance', 10, 10)),
         ('vision', create_preprocessor('vision', 10, 10, vision_size=7)),
     ]

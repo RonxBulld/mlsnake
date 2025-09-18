@@ -8,6 +8,7 @@
 import numpy as np
 from typing import Dict, Any, Optional, Tuple, List
 import math
+from snake_core import Point
 
 
 class RewardFunction:
@@ -144,9 +145,12 @@ class DistanceBasedRewardFunction(RewardFunction):
         self.config.update(default_config)
         self.previous_distance = None
 
-    def _calculate_manhattan_distance(self, head: Tuple[int, int], food: Tuple[int, int]) -> float:
+    def _calculate_manhattan_distance(self, head, food) -> float:
         """计算曼哈顿距离"""
-        return abs(head[0] - food[0]) + abs(head[1] - food[1])
+        # 支持Point对象和元组
+        head_x, head_y = (head.x, head.y) if hasattr(head, 'x') else (head[0], head[1])
+        food_x, food_y = (food.x, food.y) if hasattr(food, 'x') else (food[0], food[1])
+        return abs(head_x - food_x) + abs(head_y - food_y)
 
     def calculate_reward(self, state_info: Dict[str, Any]) -> float:
         """
@@ -233,11 +237,14 @@ class AdvancedRewardFunction(RewardFunction):
         self.previous_length = 1
         self.trap_counter = 0
 
-    def _calculate_manhattan_distance(self, head: Tuple[int, int], food: Tuple[int, int]) -> float:
+    def _calculate_manhattan_distance(self, head, food) -> float:
         """计算曼哈顿距离"""
-        return abs(head[0] - food[0]) + abs(head[1] - food[1])
+        # 支持Point对象和元组
+        head_x, head_y = (head.x, head.y) if hasattr(head, 'x') else (head[0], head[1])
+        food_x, food_y = (food.x, food.y) if hasattr(food, 'x') else (food[0], food[1])
+        return abs(head_x - food_x) + abs(head_y - food_y)
 
-    def _calculate_danger_level(self, head: Tuple[int, int], body: List[Tuple[int, int]],
+    def _calculate_danger_level(self, head, body,
                                width: int, height: int) -> float:
         """
         计算当前位置的危险程度
@@ -247,15 +254,19 @@ class AdvancedRewardFunction(RewardFunction):
         - 距离蛇身的距离
         - 可移动空间大小
         """
-        x, y = head
+        # 支持Point对象和元组
+        head_x, head_y = (head.x, head.y) if hasattr(head, 'x') else (head[0], head[1])
 
         # 距离墙壁的距离（归一化）
-        wall_distance = min(x, y, width-1-x, height-1-y)
+        wall_distance = min(head_x, head_y, width-1-head_x, height-1-head_y)
         wall_danger = 1.0 / (wall_distance + 1)  # 越近越危险
 
         # 距离蛇身的最近距离
         if body:
-            body_distances = [abs(x-bx) + abs(y-by) for bx, by in body]
+            def get_coords(pos):
+                return (pos.x, pos.y) if hasattr(pos, 'x') else (pos[0], pos[1])
+
+            body_distances = [abs(head_x-bx) + abs(head_y-by) for bx, by in map(get_coords, body)]
             min_body_distance = min(body_distances)
             body_danger = 1.0 / (min_body_distance + 1) if min_body_distance > 0 else 1.0
         else:
@@ -266,8 +277,7 @@ class AdvancedRewardFunction(RewardFunction):
 
         return danger_level
 
-    def _detect_trap(self, head: Tuple[int, int], body: List[Tuple[int, int]],
-                    food: Tuple[int, int], width: int, height: int) -> bool:
+    def _detect_trap(self, head, body, food, width: int, height: int) -> bool:
         """
         检测是否陷入死胡同
 
@@ -421,9 +431,9 @@ if __name__ == "__main__":
             'name': '正常移动',
             'state': {
                 'game_over': False,
-                'snake_head': (5, 5),
-                'food': (7, 7),
-                'snake_body': [(5, 4)],
+                'snake_head': Point(5, 5),
+                'food': Point(7, 7),
+                'snake_body': [Point(5, 4)],
                 'width': 10,
                 'height': 10,
                 'steps': 10

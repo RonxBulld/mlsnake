@@ -35,7 +35,6 @@ from .snake_env import SnakeEnv, SnakeEnvPixel
 from .dqn_agent import DQNAgent
 from .cnn_network import create_snake_cnn
 from .state_preprocessing import create_preprocessor
-from snake_core import grid_to_state
 
 
 class ModelEvaluator:

@@ -14,7 +14,7 @@ from typing import Dict, List, Optional, Any, Tuple
 from collections import deque
 import matplotlib.pyplot as plt
 
-from snake_core import create_initial_state, snake_game_step, grid_to_state
+from snake_core import create_initial_state, snake_game_step, GameStateTuple
 from .dqn_agent import DQNAgent
 from .reward_function import create_reward_function
 from .state_preprocessing import create_preprocessor
@@ -129,16 +129,17 @@ class TrainingManager:
             包含训练统计的字典
         """
         # 初始化游戏状态
-        grid_state = create_initial_state(self.width, self.height)
-        snake_body, snake_head, food = grid_to_state(grid_state)
+        game_state = create_initial_state(self.width, self.height)
 
         # 确保有有效的食物位置
-        if food is None:
+        if game_state.food is None:
             from snake_core import generate_random_food
-            food = generate_random_food(grid_state)
+            food = generate_random_food(game_state, self.width, self.height)
             if food == (-1, -1):
                 # 如果无法生成食物，使用默认位置
                 food = (self.width - 1, self.height - 1)
+            game_state = GameStateTuple(snake_body=[game_state.snake_body, game_state.snake_head], food=food
+            )
 
         # 初始化episode变量
         episode_reward = 0
@@ -175,8 +176,10 @@ class TrainingManager:
             action = self.agent.get_action_name(action_idx)
 
             # 执行动作
-            new_grid, game_over, reason = snake_game_step(
-                grid=grid_state,
+            new_state, game_over, reason = snake_game_step(
+                state=game_state,
+                width=self.width,
+                height=self.height,
                 direction=direction,
                 action=action,
                 steps=episode_steps,
@@ -184,37 +187,38 @@ class TrainingManager:
                 max_starvation_steps=100
             )
 
-            # 解析新状态
-            new_snake_body, new_snake_head, new_food = grid_to_state(new_grid)
-
             # 检查是否吃到食物
-            ate_food = len(new_snake_body) > len(snake_body)
+            ate_food = len(new_state.snake_body) > len(game_state.snake_body)
 
             # 如果吃到食物，立即生成新食物
             if ate_food:
                 from snake_core import generate_random_food
-                new_food = generate_random_food(new_grid)
+                new_food = generate_random_food(new_state, self.width, self.height)
                 if new_food == (-1, -1):
                     # 如果无法生成食物，使用默认位置
                     new_food = (self.width - 1, self.height - 1)
+                new_state = GameStateTuple(snake_body=[new_state.snake_body, new_state.snake_head], food=new_food
+                )
                 ate_food_count += 1
                 episode_score += 1
 
             # 确保食物位置不为None
-            if new_food is None:
+            if new_state.food is None:
                 from snake_core import generate_random_food
-                new_food = generate_random_food(new_grid)
+                new_food = generate_random_food(new_state, self.width, self.height)
                 if new_food == (-1, -1):
                     new_food = (self.width - 1, self.height - 1)
+                new_state = GameStateTuple(snake_body=[new_state.snake_body, new_state.snake_head], food=new_food
+                )
 
             # 计算奖励
             reward_info = {
                 'game_over': game_over,
                 'reason': reason,
                 'ate_food': ate_food,
-                'snake_head': new_snake_head,
-                'snake_body': new_snake_body,
-                'food': new_food,
+                'snake_head': new_state.snake_head,
+                'snake_body': new_state.snake_body,
+                'food': new_state.food,
                 'width': self.width,
                 'height': self.height,
                 'steps': episode_steps
@@ -227,9 +231,9 @@ class TrainingManager:
 
             # 存储经验
             next_state_dict = {
-                'snake_body': new_snake_body,
-                'snake_head': new_snake_head,
-                'food': new_food,
+                'snake_body': new_state.snake_body,
+                'snake_head': new_state.snake_head,
+                'food': new_state.food,
                 'direction': direction,  # 注意：这里需要根据动作计算新朝向
                 'width': self.width,
                 'height': self.height
@@ -250,10 +254,7 @@ class TrainingManager:
                 self.losses.append(loss)
 
             # 更新状态
-            grid_state = new_grid
-            snake_body = new_snake_body
-            snake_head = new_snake_head
-            food = new_food
+            game_state = new_state
 
             # 如果游戏结束，跳出循环
             if game_over:
@@ -428,17 +429,20 @@ class TrainingManager:
                 # 训练一个episode
                 episode_stats = self.train_episode()
 
-                # 打印进度
-                if (episode + 1) % 50 == 0:
+                # 打印进度（更频繁）
+                progress_freq = min(25, max(1, self.eval_freq // 4))
+                if (episode + 1) % progress_freq == 0:
                     elapsed_time = time.time() - self.start_time
-                    recent_rewards = self.episode_rewards[-50:]
-                    recent_scores = self.episode_scores[-50:]
+                    window_size = min(50, len(self.episode_rewards))
+                    recent_rewards = self.episode_rewards[-window_size:] if self.episode_rewards else [0]
+                    recent_scores = self.episode_scores[-window_size:] if self.episode_scores else [0]
 
-                    print(f"Episode {episode+1:5d} | "
-                          f"Reward: {np.mean(recent_rewards):+7.2f} | "
-                          f"Score: {np.mean(recent_scores):5.2f} | "
-                          f"Epsilon: {self.agent.epsilon:.3f} | "
-                          f"Time: {elapsed_time/60:.1f}min")
+                    print(f"📊 Episode {episode+1:5d} | "
+                          f"当前分数: {self.episode_scores[-1] if self.episode_scores else 0:3.0f} | "
+                          f"平均奖励: {np.mean(recent_rewards):+7.2f} | "
+                          f"平均分数: {np.mean(recent_scores):5.2f} | "
+                          f"ε: {self.agent.epsilon:.3f} | "
+                          f"用时: {elapsed_time/60:.1f}min")
 
                 # 定期评估
                 if (episode + 1) % self.eval_freq == 0:
