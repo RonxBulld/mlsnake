@@ -31,8 +31,7 @@ mlsnake/
 #   ├── training_manager.py     # 已移除，统一使用AdvancedTrainingManager
 │   ├── advanced_training_manager.py # 高级训练管理器
 │   ├── snake_env.py           # Gymnasium环境包装器
-│   ├── evaluation.py          # 评估和测试工具
-│   └── debug_tools.py         # 调试和监控工具
+│   └── evaluation.py          # 评估和测试工具
 ├── configs/                    # 配置文件
 │   └── training_configs.py    # 训练配置管理
 ├── tests/                     # 测试代码 (30个测试文件)
