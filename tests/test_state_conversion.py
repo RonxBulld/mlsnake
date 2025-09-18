@@ -34,8 +34,10 @@ def test_basic_state_conversion():
             recovered_body, recovered_head, recovered_food = grid_to_state(grid)
 
             # 验证转换结果（蛇身顺序可以不同，但内容必须相同）
+            # 注意：recovered_body包含蛇头，需要将其移除以进行比较
             body_set = set(snake_body)
-            recovered_body_set = set(recovered_body)
+            recovered_body_without_head = [pos for pos in recovered_body if pos != recovered_head]
+            recovered_body_set = set(recovered_body_without_head)
 
             if (body_set == recovered_body_set and
                 recovered_head == snake_head and
@@ -88,8 +90,10 @@ def test_edge_positions():
             recovered_body, recovered_head, recovered_food = grid_to_state(grid)
 
             # 验证转换一致性（蛇身顺序可以不同，但内容必须相同）
+            # 注意：recovered_body包含蛇头，需要将其移除以进行比较
             body_set = set(snake_body)
-            recovered_body_set = set(recovered_body)
+            recovered_body_without_head = [pos for pos in recovered_body if pos != recovered_head]
+            recovered_body_set = set(recovered_body_without_head)
 
             if (body_set == recovered_body_set and
                 recovered_head == snake_head and
@@ -132,8 +136,10 @@ def test_food_overlap_scenarios():
             recovered_body, recovered_head, recovered_food = grid_to_state(grid)
 
             # 验证转换结果（蛇身顺序可以不同，但内容必须相同）
+            # 注意：recovered_body包含蛇头，需要将其移除以进行比较
             body_set = set(snake_body)
-            recovered_body_set = set(recovered_body)
+            recovered_body_without_head = [pos for pos in recovered_body if pos != recovered_head]
+            recovered_body_set = set(recovered_body_without_head)
 
             # 对于食物重叠的情况，grid_to_state会返回None
             # 这是一个已知的限制，因为蛇头覆盖了食物位置
@@ -186,8 +192,10 @@ def test_large_grids():
                 continue
 
             # 验证转换一致性（蛇身顺序可以不同，但内容必须相同）
+            # 注意：recovered_body包含蛇头，需要将其移除以进行比较
             body_set = set(snake_body)
-            recovered_body_set = set(recovered_body)
+            recovered_body_without_head = [pos for pos in recovered_body if pos != recovered_head]
+            recovered_body_set = set(recovered_body_without_head)
 
             if (body_set == recovered_body_set and
                 recovered_head == snake_head and
@@ -229,8 +237,10 @@ def test_empty_and_full_scenarios():
             recovered_body, recovered_head, recovered_food = grid_to_state(grid)
 
             # 验证转换结果（蛇身顺序可以不同，但内容必须相同）
+            # 注意：recovered_body包含蛇头，需要将其移除以进行比较
             body_set = set(snake_body)
-            recovered_body_set = set(recovered_body)
+            recovered_body_without_head = [pos for pos in recovered_body if pos != recovered_head]
+            recovered_body_set = set(recovered_body_without_head)
 
             if (body_set == recovered_body_set and
                 recovered_head == snake_head and

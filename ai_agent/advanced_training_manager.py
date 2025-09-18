@@ -42,6 +42,7 @@ class AdvancedTrainingManager:
         eval_episodes: int = 10,
         reward_type: str = 'advanced',
         reward_config: Optional[Dict[str, Any]] = None,
+        preprocessor_type: str = 'basic',
         device: str = 'auto',
         save_dir: str = './checkpoints',
         log_dir: str = './logs',
@@ -62,6 +63,7 @@ class AdvancedTrainingManager:
             eval_episodes: 评估时测试的轮数
             reward_type: 奖励函数类型 ('basic', 'advanced')
             reward_config: 奖励函数配置参数
+            preprocessor_type: 状态预处理器类型 ('basic', 'distance', 'vision')
             device: 计算设备
             save_dir: 模型保存目录
             log_dir: 日志目录
@@ -89,7 +91,7 @@ class AdvancedTrainingManager:
 
         # 初始化状态预处理器
         from .state_preprocessing import create_preprocessor
-        self.state_preprocessor = create_preprocessor('basic', width, height)
+        self.state_preprocessor = create_preprocessor(preprocessor_type, width, height)
 
         # 创建算法代理
         self.agent = self._create_agent(algorithm, algorithm_kwargs)
@@ -213,10 +215,13 @@ class AdvancedTrainingManager:
 
     def _state_to_dict(self, state: GameStateTuple) -> Dict[str, Any]:
         """将游戏状态转换为字典"""
+        def point_to_tuple(p):
+            return (p.x, p.y) if hasattr(p, 'x') and hasattr(p, 'y') else p
+
         return {
-            'snake_body': state.snake_body,
-            'snake_head': state.head,
-            'food': state.food
+            'snake_body': [point_to_tuple(p) for p in state.snake_body],
+            'snake_head': point_to_tuple(state.head),
+            'food': point_to_tuple(state.food) if state.food else None
         }
 
     def _train_episode(self, render: bool = False) -> Dict[str, Any]:
@@ -232,8 +237,7 @@ class AdvancedTrainingManager:
             if food == (-1, -1):
                 # 如果无法生成食物，使用默认位置
                 food = (self.width - 1, self.height - 1)
-            game_state = GameStateTuple(snake_body=[game_state.snake_body, game_state.snake_head], food=food
-            )
+            game_state = GameStateTuple(snake_body=list(game_state.snake_body), food=food)
 
         # 创建状态字典
         state_dict = self._state_to_dict(game_state)
@@ -272,8 +276,7 @@ class AdvancedTrainingManager:
                 new_food = generate_random_food(next_state, self.width, self.height)
                 if new_food == (-1, -1):
                     new_food = (self.width - 1, self.height - 1)
-                next_state = GameStateTuple(snake_body=[next_state.snake_body, next_state.snake_head], food=new_food
-                )
+                next_state = GameStateTuple(snake_body=list(next_state.snake_body), food=new_food)
 
             # 更新方向
             from snake_core import get_new_direction

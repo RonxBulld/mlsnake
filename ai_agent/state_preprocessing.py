@@ -88,9 +88,23 @@ class BasicGridPreprocessor(StatePreprocessor):
         # 创建网格
         grid = np.zeros((self.height, self.width), dtype=np.float32)
 
+        # 通用Point转换函数
+        def convert_point(p):
+            if hasattr(p, 'x') and hasattr(p, 'y'):
+                return (p.x, p.y)
+            elif isinstance(p, (list, tuple)) and len(p) == 2:
+                return (p[0], p[1])
+            else:
+                return p
+
         snake_body = state.get('snake_body', [])
         snake_head = state.get('snake_head')
         food = state.get('food')
+
+        # 转换所有Point对象为元组
+        snake_body = [convert_point(p) for p in snake_body]
+        snake_head = convert_point(snake_head)
+        food = convert_point(food) if food else None
 
         # 放置蛇身
         for x, y in snake_body:
@@ -100,12 +114,14 @@ class BasicGridPreprocessor(StatePreprocessor):
         # 放置食物
         if food:
             x, y = food
+            # 坐标已经是整数类型（Point.x和Point.y都是int）
             if 0 <= x < self.width and 0 <= y < self.height:
                 grid[y, x] = 3.0  # 食物
 
         # 放置蛇头（最后放置，覆盖其他元素）
         if snake_head:
             x, y = snake_head
+            # 坐标已经是整数类型（Point.x和Point.y都是int）
             if 0 <= x < self.width and 0 <= y < self.height:
                 grid[y, x] = 2.0  # 蛇头
 
@@ -152,30 +168,45 @@ class DistanceBasedPreprocessor(StatePreprocessor):
 
         # 计算到蛇头的距离
         if snake_head:
-            hx, hy = snake_head
+            if hasattr(snake_head, 'x') and hasattr(snake_head, 'y'):
+                hx, hy = snake_head.x, snake_head.y
+            else:
+                hx, hy = snake_head  # 兼容元组格式
+
             for y in range(self.height):
                 for x in range(self.width):
                     distance = abs(x - hx) + abs(y - hy)
                     channels[0, y, x] = distance / self.max_distance  # 归一化
 
             # 蛇头位置设为特殊值
-            channels[0, hy, hx] = -1.0
+            if 0 <= hx < self.width and 0 <= hy < self.height:
+                channels[0, hy, hx] = -1.0
 
             # 蛇身位置设为负值（表示身体顺序）
-            for i, (bx, by) in enumerate(snake_body):
+            for i, body_part in enumerate(snake_body):
+                if hasattr(body_part, 'x') and hasattr(body_part, 'y'):
+                    bx, by = body_part.x, body_part.y
+                else:
+                    bx, by = body_part  # 兼容元组格式
+                # 坐标已经是整数类型（Point.x和Point.y都是int）
                 if 0 <= bx < self.width and 0 <= by < self.height:
                     channels[0, by, bx] = -0.5 - i * 0.1  # 越靠近尾部值越小
 
         # 计算到食物的距离
         if food:
-            fx, fy = food
+            if hasattr(food, 'x') and hasattr(food, 'y'):
+                fx, fy = food.x, food.y
+            else:
+                fx, fy = food  # 兼容元组格式
+
             for y in range(self.height):
                 for x in range(self.width):
                     distance = abs(x - fx) + abs(y - fy)
                     channels[1, y, x] = distance / self.max_distance  # 归一化
 
             # 食物位置设为特殊值
-            channels[1, fy, fx] = -1.0
+            if 0 <= fx < self.width and 0 <= fy < self.height:
+                channels[1, fy, fx] = -1.0
 
         return torch.FloatTensor(channels)
 
@@ -247,7 +278,14 @@ class VisionBasedPreprocessor(StatePreprocessor):
         if snake_head is None:
             return torch.FloatTensor(channels)
 
-        hx, hy = snake_head
+        # 获取蛇头坐标
+        if hasattr(snake_head, 'x') and hasattr(snake_head, 'y'):
+            hx, hy = snake_head.x, snake_head.y
+        elif isinstance(snake_head, (list, tuple)) and len(snake_head) == 2:
+            hx, hy = snake_head
+        else:
+            # 如果无法识别格式，返回空张量
+            return torch.FloatTensor(channels)
 
         # 根据朝向定义视野方向
         direction_map = {
@@ -274,7 +312,7 @@ class VisionBasedPreprocessor(StatePreprocessor):
         return torch.FloatTensor(channels)
 
     def _extract_vision(self, grid: np.ndarray, hx: int, hy: int,
-                       direction: Tuple[int, int], vision_size: int) -> np.ndarray:
+                       direction: 'Point', vision_size: int) -> np.ndarray:
         """提取特定方向的视野"""
         vision = np.zeros((vision_size, vision_size), dtype=np.float32)
         half = vision_size // 2
@@ -282,8 +320,8 @@ class VisionBasedPreprocessor(StatePreprocessor):
         for dy in range(-half, half + 1):
             for dx in range(-half, half + 1):
                 # 计算世界坐标
-                wx = hx + dx * direction[0] + dy * direction[1]
-                wy = hy + dx * direction[1] + dy * direction[0]
+                wx = hx + dx * direction.x + dy * direction.y
+                wy = hy + dx * direction.y + dy * direction.x
 
                 # 检查边界
                 if 0 <= wx < self.width and 0 <= wy < self.height:

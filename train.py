@@ -319,6 +319,7 @@ def run_training(config: dict, args):
         eval_episodes=config['training']['eval_episodes'],
         reward_type=config['reward']['type'],
         reward_config=config['reward']['config'],
+        preprocessor_type=config['preprocessor']['type'],
         device=config['device'],
         save_dir=config['dirs']['save_dir'],
         log_dir=config['dirs']['log_dir'],

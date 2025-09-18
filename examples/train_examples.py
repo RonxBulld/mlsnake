@@ -2,7 +2,7 @@
 """
 train.py 使用示例
 
-展示如何使用train.py调用Rainbow DQN和PPO算法
+展示如何使用train.py进行贪吃蛇AI训练
 """
 
 import subprocess
@@ -30,20 +30,23 @@ def run_command(cmd, description):
 
 def main():
     """主函数"""
-    print("🚀 train.py 新功能使用示例")
+    print("🐍 贪吃蛇AI训练示例")
     print("=" * 60)
-    print("展示如何在train.py中使用Rainbow DQN和PPO算法")
-    print("\n📚 可用算法:")
-    print("   • dqn        - 基础DQN")
-    print("   • rainbow_dqn - Rainbow DQN (PER + Noisy Nets)")
-    print("   • ppo        - PPO算法")
+    print("展示如何使用train.py进行DQN算法训练")
+    print("\n📚 可用配置:")
+    print("   • quick_train      - 快速训练配置（5-15分钟）")
+    print("   • high_performance - 高性能训练配置（2-8小时）")
+    print("   • debug           - 调试配置")
+    print("   • reward_*        - 不同奖励函数配置")
+    print("   • network_*       - 不同网络架构配置")
+    print("   • size_*          - 不同游戏尺寸配置")
     print("\n📋 示例场景:")
-    print("   1. Rainbow DQN快速训练")
-    print("   2. PPO快速训练")
-    print("   3. Rainbow DQN完整训练")
-    print("   4. PPO完整训练")
-    print("   5. 算法对比")
-    print("   6. 自定义配置")
+    print("   1. 快速训练演示")
+    print("   2. 高性能完整训练")
+    print("   3. 调试模式训练")
+    print("   4. 自定义配置训练")
+    print("   5. 消融实验")
+    print("   6. 模型评估")
 
     # 检查是否安装了必要的依赖
     try:
@@ -53,133 +56,152 @@ def main():
         print("\n❌ 需要安装PyTorch")
         return 1
 
-    # 示例1: Rainbow DQN快速训练
+    # 示例1: 快速训练演示
     print("\n" + "="*60)
-    print("📖 示例1: Rainbow DQN快速训练")
+    print("📖 示例1: 快速训练演示")
     print("="*60)
-    print("使用预定义的rainbow_quick配置")
-    print("特点: 10x10网格, 500轮训练, 游戏理论奖励函数")
+    print("使用预定义的quick_train配置")
+    print("特点: 10x10网格, 500轮训练, 适合快速验证")
 
     cmd1 = [
         sys.executable, "train.py",
-        "--config", "rainbow_quick",
-        "--experiment-name", "rainbow_demo",
+        "--config", "quick_train",
+        "--experiment-name", "quick_demo",
         "--verbose"
     ]
 
     print(f"命令: {' '.join(cmd1)}")
     print("\n💡 这将:")
-    print("   • 使用Rainbow DQN算法")
-    print("   • 启用PER和Noisy Nets")
-    print("   • 使用游戏理论奖励函数")
-    print("   • 启用多通道状态表示")
+    print("   • 使用基础DQN算法")
+    print("   • 快速训练（5-15分钟）")
+    print("   • 自动保存模型和日志")
+    print("   • 生成训练报告和可视化")
 
-    # 示例2: PPO快速训练
+    # 示例2: 高性能训练
     print("\n" + "="*60)
-    print("📖 示例2: PPO快速训练")
+    print("📖 示例2: 高性能训练")
     print("="*60)
-    print("使用预定义的ppo_quick配置")
+    print("使用预定义的high_performance配置")
 
     cmd2 = [
         sys.executable, "train.py",
-        "--config", "ppo_quick",
-        "--experiment-name", "ppo_demo",
+        "--config", "high_performance",
+        "--experiment-name", "perf_demo",
         "--verbose"
     ]
 
     print(f"命令: {' '.join(cmd2)}")
+    print("\n💡 这将:")
+    print("   • 使用高性能配置")
+    print("   • 完整训练（2-8小时）")
+    print("   • 启用Dueling DQN架构")
+    print("   • 使用高级奖励函数")
 
-    # 示例3: 自定义算法选择
+    # 示例3: 调试模式训练
     print("\n" + "="*60)
-    print("📖 示例3: 自定义算法选择")
+    print("📖 示例3: 调试模式训练")
     print("="*60)
-    print("在现有配置基础上指定算法")
+    print("使用调试配置进行快速测试")
 
     cmd3 = [
         sys.executable, "train.py",
-        "--config", "quick_train",
-        "--algorithm", "rainbow_dqn",
-        "--experiment-name", "custom_rainbow",
-        "--max-episodes", "200"
+        "--config", "debug",
+        "--experiment-name", "debug_demo",
+        "--render"
     ]
 
     print(f"命令: {' '.join(cmd3)}")
     print("\n💡 这将:")
-    print("   • 使用quick_train的基础配置")
-    print("   • 覆盖算法为Rainbow DQN")
+    print("   • 使用调试配置")
+    print("   • 启用可视化渲染")
+    print("   • 快速验证训练过程")
     print("   • 限制训练轮数为200")
 
-    # 示例4: 高性能训练
+    # 示例4: 消融实验 - 不同奖励函数
     print("\n" + "="*60)
-    print("📖 示例4: 高性能Rainbow DQN训练")
+    print("📖 示例4: 消融实验 - 高级奖励函数")
     print("="*60)
 
     cmd4 = [
         sys.executable, "train.py",
-        "--config", "rainbow_full",
-        "--experiment-name", "rainbow_full_train",
+        "--config", "reward_advanced",
+        "--experiment-name", "reward_advanced_test",
         "--width", "15",
         "--height", "15"
     ]
 
     print(f"命令: {' '.join(cmd4)}")
+    print("\n💡 这将:")
+    print("   • 使用高级奖励函数")
+    print("   • 对比不同奖励函数的效果")
+    print("   • 15x15游戏网格")
 
-    # 示例5: 消融实验
+    # 示例5: 消融实验 - Dueling网络架构
     print("\n" + "="*60)
-    print("📖 示例5: 消融实验 - 无多通道状态")
+    print("📖 示例5: 消融实验 - Dueling网络")
     print("="*60)
 
     cmd5 = [
         sys.executable, "train.py",
-        "--config", "rainbow_no_channels",
-        "--experiment-name", "rainbow_no_channels",
+        "--config", "network_dueling",
+        "--experiment-name", "network_dueling_test",
         "--verbose"
     ]
 
     print(f"命令: {' '.join(cmd5)}")
     print("\n💡 这将:")
-    print("   • 使用Rainbow DQN")
-    print("   • 禁用所有多通道状态表示")
-    print("   • 用于对比实验")
+    print("   • 启用Dueling DQN架构")
+    print("   • 对比不同网络架构的效果")
+    print("   • 详细输出训练过程")
 
     print("\n" + "="*60)
     print("🎮 运行示例")
     print("="*60)
     print("选择要运行的示例:")
-    print("1. Rainbow DQN快速训练 (推荐)")
-    print("2. PPO快速训练")
-    print("3. 自定义配置示例")
-    print("4. 高性能训练")
-    print("5. 消融实验")
+    print("1. 快速训练演示 (推荐)")
+    print("2. 高性能训练")
+    print("3. 调试模式训练")
+    print("4. 奖励函数消融实验")
+    print("5. 网络架构消融实验")
+    print("6. 模型评估示例")
     print("0. 显示所有可用配置")
 
     try:
-        choice = input("\n请选择 (0-5): ").strip()
+        choice = input("\n请选择 (0-6): ").strip()
 
         if choice == "1":
-            success = run_command(cmd1, "Rainbow DQN快速训练")
+            success = run_command(cmd1, "快速训练演示")
         elif choice == "2":
-            success = run_command(cmd2, "PPO快速训练")
+            success = run_command(cmd2, "高性能训练")
         elif choice == "3":
-            success = run_command(cmd3, "自定义算法配置")
+            success = run_command(cmd3, "调试模式训练")
         elif choice == "4":
-            success = run_command(cmd4, "高性能Rainbow DQN训练")
+            success = run_command(cmd4, "奖励函数消融实验")
         elif choice == "5":
-            success = run_command(cmd5, "消融实验")
+            success = run_command(cmd5, "网络架构消融实验")
+        elif choice == "6":
+            # 添加模型评估示例
+            eval_cmd = [
+                sys.executable, "train.py",
+                "--eval-only",
+                "--eval-episodes", "50",
+                "--experiment-name", "evaluation_demo"
+            ]
+            success = run_command(eval_cmd, "模型评估示例")
         elif choice == "0":
             print("\n📋 所有可用配置:")
             configs = [
-                "quick_train", "high_performance",
-                "rainbow_quick", "ppo_quick",
-                "rainbow_full", "ppo_full",
-                "rainbow_no_channels", "ppo_no_channels",
-                "debug"
+                "quick_train", "high_performance", "debug",
+                "reward_basic", "reward_distance", "reward_advanced",
+                "network_basic", "network_dueling",
+                "preproc_basic", "preproc_distance",
+                "size_small", "size_medium", "size_large"
             ]
             for config in configs:
                 print(f"   • {config}")
             print("\n💡 使用方法:")
-            print("   python train.py --config <配置名>")
-            print("   python train.py --algorithm <算法名>")
+            print("   python train.py --config <配置名> --experiment-name <实验名>")
+            print("   python train.py --eval-only  # 仅评估模式")
             return 0
         else:
             print("❌ 无效选择")

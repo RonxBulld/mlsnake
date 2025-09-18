@@ -8,7 +8,8 @@ from snake_core import (
     snake_game_step,
     state_to_grid,
     grid_to_state,
-    GameState
+    GameState,
+    GameStateTuple
 )
 
 
@@ -37,14 +38,16 @@ def demo_basic_grid():
     print("=== 二维数组功能演示 ===")
 
     # 创建初始网格状态
-    grid = create_initial_state(width=8, height=6)
+    state = create_initial_state(width=8, height=6)
+
+    # 将状态转换为网格用于显示
+    grid = state_to_grid(8, 6, state.snake_body, state.head, state.food)
     print_grid(grid, "初始游戏状态")
 
-    # 显示网格信息
-    snake_body, snake_head, food = grid_to_state(grid)
-    print(f"蛇头位置: {snake_head}")
-    print(f"蛇身: {snake_body}")
-    print(f"食物位置: {food}")
+    # 显示状态信息
+    print(f"蛇头位置: {state.head}")
+    print(f"蛇身: {state.snake_body}")
+    print(f"食物位置: {state.food}")
     print(f"网格形状: {grid.shape}")
 
 
@@ -68,14 +71,27 @@ def demo_gameplay():
     current_direction = 'right'
 
     for i, action in enumerate(actions):
+        # 将网格转换为游戏状态
+        snake_body, snake_head, food = grid_to_state(grid)
+        from snake_core import GameStateTuple, Point
+        game_state = GameStateTuple(
+            snake_body=[Point(x, y) for x, y in snake_body],
+            food=Point(*food) if food else None
+        )
+
         # 执行游戏步骤
-        new_grid, game_over, reason = snake_game_step(
-            grid=grid,
-            direction=current_direction,
-            action=action,
+        new_state, game_over, reason = snake_game_step(
+            game_state,
+            width,
+            height,
+            current_direction,
+            action,
             steps=i,
             score=0
         )
+
+        # 将新状态转换为网格
+        new_grid = state_to_grid(width, height, new_state.snake_body, new_state.head, new_state.food)
 
         # 更新方向
         from snake_core import get_new_direction

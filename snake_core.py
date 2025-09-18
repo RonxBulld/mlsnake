@@ -3,10 +3,14 @@
 纯函数实现，支持机器学习训练
 
 数据结构说明:
-- GameStateTuple.snake_body: 蛇身坐标列表，从蛇头到蛇尾的顺序
-- GameStateTuple.head: 蛇头位置属性（推荐使用）
-- GameStateTuple.snake_head: 蛇头位置属性（向后兼容）
+- GameStateTuple.snake_body: 蛇身坐标列表，从蛇头到蛇尾的顺序，snake_body[0]即为蛇头位置
+- GameStateTuple.head: 蛇头位置属性（推荐使用，等于snake_body[0]）
+- GameStateTuple.snake_head: 蛇头位置属性（向后兼容，等于snake_body[0]）
 - GameStateTuple.food: 食物位置，如果为None表示需要重新生成
+
+重要约定：
+- snake_body[0] 即为蛇头位置
+- snake_body 从蛇头到蛇尾的顺序包含所有蛇身节点（包括蛇头）
 """
 
 import numpy as np
@@ -106,13 +110,17 @@ class GameStateTuple(NamedTuple):
     - 新增head属性作为推荐的蛇头访问接口
     - 保留snake_head属性以确保向后兼容性
 
+    重要约定：
+    - snake_body[0] 即为蛇头位置
+    - snake_body 从蛇头到蛇尾的顺序包含所有蛇身节点（包括蛇头）
+
     Attributes:
-        snake_body: 蛇身坐标列表，从蛇头到蛇尾的顺序（snake_body[0]即为蛇头）
+        snake_body: 蛇身坐标列表，从蛇头到蛇尾的顺序，snake_body[0]即为蛇头位置
         food: 食物坐标Point对象，如果为None表示需要重新生成
 
     Properties:
-        head: 蛇头位置（推荐使用）
-        snake_head: 蛇头位置（向后兼容）
+        head: 蛇头位置（推荐使用，等于snake_body[0]）
+        snake_head: 蛇头位置（向后兼容，等于snake_body[0]）
     """
     snake_body: List[Point]
     food: Optional[Point]
@@ -348,8 +356,9 @@ def snake_game_step(
             raise TypeError(f"snake_body[{i}]必须是Point对象，得到{type(body_part)}")
 
     # 验证snake_head（通过snake_body[0]获取）
+    # 重要：snake_body[0]即为蛇头位置
     if state.snake_body:
-        snake_head = state.snake_body[0]
+        snake_head = state.snake_body[0]  # snake_body[0]即为蛇头位置
         if not isinstance(snake_head, Point):
             raise TypeError(f"snake_body[0]必须是Point对象，得到{type(snake_head)}")
     else:
@@ -471,7 +480,7 @@ def create_initial_state(width: int = 20, height: int = 20) -> GameStateTuple:
         raise ValueError(f"无效的height: {height}，必须是正整数")
 
     snake_head = Point(width // 2, height // 2)
-    snake_body = [snake_head]  # 蛇身包含蛇头作为第一个元素
+    snake_body = [snake_head]  # 蛇身包含蛇头作为第一个元素，snake_body[0]即为蛇头位置
 
     # 对于1x1网格，食物必须在蛇头位置
     if width == 1 and height == 1:
@@ -538,7 +547,7 @@ if __name__ == "__main__":
     # 演示生成随机食物
     print("=== 随机食物生成演示 ===")
     test_state = GameStateTuple(
-        snake_body=[Point(5, 6), Point(5, 5), Point(4, 5)],  # 从蛇头到蛇尾
+        snake_body=[Point(5, 6), Point(5, 5), Point(4, 5)],  # 从蛇头到蛇尾，snake_body[0]即为蛇头位置
         food=None
     )
     new_food = generate_random_food(test_state, 10, 10)
@@ -550,7 +559,7 @@ if __name__ == "__main__":
     print("=== GameStateTuple演示 ===")
     print(f"GameStateTuple字段: {GameStateTuple._fields}")
     sample_state = GameStateTuple(
-        snake_body=[Point(1, 4), Point(1, 2), Point(1, 3)],  # 从蛇头到蛇尾
+        snake_body=[Point(1, 4), Point(1, 2), Point(1, 3)],  # 从蛇头到蛇尾，snake_body[0]即为蛇头位置
         food=Point(5, 5)
     )
     print(f"示例状态: {sample_state}")
@@ -598,7 +607,7 @@ def state_to_grid(width: int, height: int, snake_body: List[Union[Point, Tuple[i
     # 创建空的网格
     grid = np.zeros((height, width), dtype=np.int32)
 
-    # 辅助函数：将Point或tuple转换为坐标元组
+    # 辅助函数：将Point或tuple转换为坐标元组（保持向后兼容）
     def to_coords(pos):
         if isinstance(pos, Point):
             return (pos.x, pos.y)
@@ -620,16 +629,18 @@ def state_to_grid(width: int, height: int, snake_body: List[Union[Point, Tuple[i
         if 0 <= x < width and 0 <= y < height:
             grid[y, x] = GameState.SNAKE_HEAD.value
 
-    # 设置食物
+    # 设置食物（不会覆盖蛇头位置）
     if food is not None:
         x, y = to_coords(food)
         if 0 <= x < width and 0 <= y < height:
-            grid[y, x] = GameState.FOOD.value
+            # 如果食物位置与蛇头位置相同，不设置食物（蛇头优先）
+            if not (snake_head is not None and (x, y) == to_coords(snake_head)):
+                grid[y, x] = GameState.FOOD.value
 
     return grid
 
 
-def grid_to_state(grid: np.ndarray) -> Tuple[List[Tuple[int, int]], Tuple[int, int], Optional[Tuple[int, int]]]:
+def grid_to_state(grid: np.ndarray) -> Tuple[List[Point], Point, Optional[Point]]:
     """
     将二维网格转换为游戏状态
 
@@ -638,9 +649,9 @@ def grid_to_state(grid: np.ndarray) -> Tuple[List[Tuple[int, int]], Tuple[int, i
 
     Returns:
         (snake_body, snake_head, food) 元组，其中：
-        - snake_body: 蛇身坐标列表 [(x,y), ...]，从蛇头到蛇尾的顺序
-        - snake_head: 蛇头坐标 (x,y) 元组
-        - food: 食物坐标 (x,y) 元组，或None
+        - snake_body: 蛇身坐标列表 [Point, ...]，从蛇头到蛇尾的顺序，snake_body[0]即为蛇头位置
+        - snake_head: 蛇头坐标 Point对象
+        - food: 食物坐标 Point对象，或None
 
     Raises:
         TypeError: 当grid不是numpy数组时抛出
@@ -680,13 +691,15 @@ def grid_to_state(grid: np.ndarray) -> Tuple[List[Tuple[int, int]], Tuple[int, i
     elif snake_head is None and food is not None and height == 1 and width == 1:
         snake_head = food
 
-    # 确保snake_body包含蛇头作为第一个元素
+    # 按照GameStateTuple的设计，snake_body应该包含蛇头作为第一个元素
+    # 重要：snake_body[0]即为蛇头位置，从蛇头到蛇尾的顺序包含所有蛇身节点
     if snake_head is not None:
-        # 如果snake_body为空，说明只有蛇头，将蛇头加入snake_body
-        if not snake_body:
-            snake_body = [snake_head]
-        # 如果snake_body不为空但不包含蛇头，将蛇头插入到开头
-        elif snake_head not in snake_body:
+        # 如果snake_body不包含snake_head，将其插入到开头
+        if snake_head not in snake_body:
             snake_body.insert(0, snake_head)
+
+    # 处理食物重叠：如果蛇头位置覆盖了食物位置，返回food=None
+    if snake_head is not None and food is not None and snake_head == food:
+        food = None
 
     return snake_body, snake_head, food
