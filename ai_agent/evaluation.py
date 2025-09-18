@@ -543,43 +543,6 @@ class TrainingVisualizer:
         return report_text
 
 
-# 便捷函数
-def evaluate_model(
-    model_path: str,
-    width: int = 20,
-    height: int = 20,
-    num_episodes: int = 100,
-    preprocessor_type: str = 'basic',
-    device: str = 'auto'
-) -> Dict[str, Any]:
-    """
-    便捷的模型评估函数
-
-    Args:
-        model_path: 模型文件路径
-        width: 游戏宽度
-        height: 游戏高度
-        num_episodes: 评估轮数
-        preprocessor_type: 预处理器类型
-        device: 计算设备
-
-    Returns:
-        评估结果
-    """
-    # 创建评估器
-    evaluator = ModelEvaluator(width, height, preprocessor_type=preprocessor_type, device=device)
-
-    # 创建网络和代理
-    network = create_snake_cnn(width, height, num_actions=3)
-    agent = DQNAgent(network, state_shape=(height, width), num_actions=3, device=device)
-
-    # 加载模型
-    agent.load_model(model_path)
-
-    # 评估
-    results = evaluator.evaluate_agent(agent, num_episodes)
-
-    return results
 
 
 # 测试代码

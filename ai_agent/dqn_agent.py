@@ -278,62 +278,7 @@ class DQNAgent:
         """手动更新ε值"""
         self.epsilon = max(self.epsilon_end, self.epsilon * self.epsilon_decay)
 
-    def save_model(self, filepath: str):
-        """
-        保存模型
 
-        Args:
-            filepath: 保存路径
-        """
-        os.makedirs(os.path.dirname(filepath), exist_ok=True)
-
-        checkpoint = {
-            'policy_net_state_dict': self.policy_net.state_dict(),
-            'target_net_state_dict': self.target_net.state_dict(),
-            'optimizer_state_dict': self.optimizer.state_dict(),
-            'scheduler_state_dict': self.scheduler.state_dict(),
-            'epsilon': self.epsilon,
-            'steps': self.steps,
-            'episodes': self.episodes,
-            'total_reward': self.total_reward,
-            'config': {
-                'state_shape': self.state_shape,
-                'num_actions': self.num_actions,
-                'batch_size': self.batch_size,
-                'gamma': self.gamma,
-                'epsilon_end': self.epsilon_end,
-                'epsilon_decay': self.epsilon_decay,
-                'target_update_freq': self.target_update_freq,
-                'use_double_dqn': self.use_double_dqn,
-            }
-        }
-
-        torch.save(checkpoint, filepath)
-        print(f"模型已保存到: {filepath}")
-
-    def load_model(self, filepath: str):
-        """
-        加载模型
-
-        Args:
-            filepath: 模型文件路径
-        """
-        if not os.path.exists(filepath):
-            raise FileNotFoundError(f"模型文件不存在: {filepath}")
-
-        checkpoint = torch.load(filepath, map_location=self.device)
-
-        self.policy_net.load_state_dict(checkpoint['policy_net_state_dict'])
-        self.target_net.load_state_dict(checkpoint['target_net_state_dict'])
-        self.optimizer.load_state_dict(checkpoint['optimizer_state_dict'])
-        self.scheduler.load_state_dict(checkpoint['scheduler_state_dict'])
-
-        self.epsilon = checkpoint.get('epsilon', self.epsilon)
-        self.steps = checkpoint.get('steps', 0)
-        self.episodes = checkpoint.get('episodes', 0)
-        self.total_reward = checkpoint.get('total_reward', 0)
-
-        print(f"模型已从 {filepath} 加载")
 
     def get_action_name(self, action_idx: int) -> str:
         """
@@ -441,55 +386,6 @@ class PrioritizedReplayBuffer:
         return self.size
 
 
-def load_agent_from_checkpoint(checkpoint_path: str, config: dict) -> DQNAgent:
-    """
-    从检查点文件加载DQN代理
-
-    Args:
-        checkpoint_path: 检查点文件路径
-        config: 配置字典
-
-    Returns:
-        加载的DQN代理
-    """
-    import torch
-    from .cnn_network import create_snake_cnn
-
-    # 创建网络
-    network = create_snake_cnn(
-        input_height=config['env']['height'],
-        input_width=config['env']['width'],
-        num_actions=3,  # 3个动作：左转、右转、直行
-        use_dueling=config['network'].get('use_dueling', False)
-    )
-
-    # 创建代理
-    agent = DQNAgent(
-        network=network,
-        state_shape=(config['env']['height'], config['env']['width']),
-        num_actions=3,
-        memory_size=config['dqn']['memory_size'],
-        batch_size=config['dqn']['batch_size'],
-        gamma=config['dqn']['gamma'],
-        learning_rate=config['dqn']['learning_rate'],
-        epsilon_start=config['dqn']['epsilon_start'],
-        epsilon_end=config['dqn']['epsilon_end'],
-        epsilon_decay=config['dqn']['epsilon_decay'],
-        use_double_dqn=config['dqn']['use_double_dqn'],
-        device=config['device']
-    )
-
-    # 加载模型状态
-    checkpoint = torch.load(checkpoint_path, map_location=config['device'])
-    agent.policy_net.load_state_dict(checkpoint['model_state_dict'])
-    agent.target_net.load_state_dict(checkpoint['model_state_dict'])
-
-    # 设置为评估模式
-    agent.policy_net.eval()
-    agent.target_net.eval()
-
-    print(f"✅ 已从 {checkpoint_path} 加载模型")
-    return agent
 
 
 # 测试代码

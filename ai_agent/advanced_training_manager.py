@@ -398,69 +398,8 @@ class AdvancedTrainingManager:
         if hasattr(self.agent, 'epsilon'):
             self.training_stats['epsilons'].append(self.agent.epsilon)
 
-    def save_checkpoint(self, filename: str):
-        """保存检查点"""
-        checkpoint_path = os.path.join(self.save_dir, f"{filename}.pth")
-        checkpoint = {
-            'algorithm': self.algorithm,
-            'episode': self.current_episode,
-            'total_steps': self.total_steps,
-            'model_state_dict': self.agent.policy_net.state_dict(),
-            'training_stats': self.training_stats,
-            'timestamp': time.time()
-        }
 
-        if hasattr(self.agent, 'save_model'):
-            self.agent.save_model(checkpoint_path)
-        else:
-            torch.save(checkpoint, checkpoint_path)
 
-    def _load_checkpoint_for_resume(self, checkpoint_path: str):
-        """从检查点恢复训练状态"""
-        print(f"正在从检查点恢复训练: {checkpoint_path}")
-
-        if not os.path.exists(checkpoint_path):
-            raise FileNotFoundError(f"检查点文件不存在: {checkpoint_path}")
-
-        # 加载检查点
-        checkpoint = torch.load(checkpoint_path, map_location=self.device)
-
-        # 恢复训练状态
-        if 'episode' in checkpoint:
-            self.current_episode = checkpoint['episode']
-            print(f"恢复到第 {self.current_episode} 轮")
-
-        if 'training_stats' in checkpoint:
-            self.training_stats = checkpoint['training_stats']
-            print(f"恢复训练统计信息: {len(self.training_stats['scores'])} 轮数据")
-
-        if 'total_steps' in checkpoint:
-            self.total_steps = checkpoint['total_steps']
-
-        # 恢复模型状态
-        if 'model_state_dict' in checkpoint:
-            self.agent.policy_net.load_state_dict(checkpoint['model_state_dict'])
-            self.agent.target_net.load_state_dict(checkpoint['model_state_dict'])
-            print("✅ 模型状态已恢复")
-        elif hasattr(self.agent, 'load_model'):
-            # 如果代理有自己的加载方法，使用它
-            self.agent.load_model(checkpoint_path)
-            print("✅ 使用代理自定义方法加载模型")
-        else:
-            print("⚠️ 警告: 无法恢复模型状态")
-
-        print("✅ 检查点恢复完成")
-
-    def load_checkpoint(self, filename: str):
-        """加载检查点"""
-        checkpoint_path = os.path.join(self.save_dir, f"{filename}.pth")
-
-        if hasattr(self.agent, 'load_model'):
-            self.agent.load_model(checkpoint_path)
-        else:
-            checkpoint = torch.load(checkpoint_path)
-            self.current_episode = checkpoint['episode']
-            self.training_stats = checkpoint['training_stats']
 
     def save_training_stats(self):
         """保存训练统计"""

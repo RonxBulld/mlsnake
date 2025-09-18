@@ -271,11 +271,6 @@ def main():
     # 设置实验目录
     config = setup_experiment_dirs(config, args.experiment_name)
 
-    # 处理自定义模型保存路径
-    if hasattr(args, 'model_path') and args.model_path:
-        config['dirs']['save_dir'] = args.model_path
-        # 确保自定义保存目录存在
-        Path(args.model_path).mkdir(parents=True, exist_ok=True)
 
     # 保存配置
     config_path = Path(config['dirs']['log_dir']) / 'config.json'
@@ -288,14 +283,9 @@ def main():
     print(f"\n实验目录: {Path('./experiments') / args.experiment_name}")
 
     try:
-        if args.eval_only:
-            # 只进行评估
-            print("\n🔍 开始模型评估...")
-            run_evaluation(config, args)
-        else:
-            # 训练模式
-            print("\n🚀 开始训练...")
-            run_training(config, args)
+        # 训练模式
+        print("\n🚀 开始训练...")
+        run_training(config, args)
 
     except KeyboardInterrupt:
         print("\n⚠️  训练被用户中断")
@@ -388,67 +378,9 @@ def run_training(config: dict, args):
     print(f"  - 训练时长: {results['training_time']/3600:.2f}小时")
 
 
-from ai_agent.dqn_agent import DQNAgent, load_agent_from_checkpoint
+from ai_agent.dqn_agent import DQNAgent
 
 
-def run_evaluation(config: dict, args):
-    """运行评估"""
-    # 创建评估器
-    evaluator = ModelEvaluator(
-        width=config['env']['width'],
-        height=config['env']['height'],
-        max_steps=config['env']['max_steps'],
-        preprocessor_type=config['preprocessor']['type'],
-        device=config['device']
-    )
-
-    # 查找最新的模型文件
-    import glob
-    checkpoint_dir = Path(config['dirs']['save_dir'])
-    model_files = list(checkpoint_dir.glob('*.pth'))
-
-    if not model_files:
-        print("❌ 未找到模型文件")
-        return
-
-    # 选择最新的模型
-    latest_model = max(model_files, key=lambda x: x.stat().st_mtime)
-    print(f"评估模型: {latest_model}")
-
-    # 加载模型代理
-    try:
-        agent = load_agent_from_checkpoint(str(latest_model), config)
-    except Exception as e:
-        print(f"❌ 加载模型失败: {e}")
-        return
-
-    # 评估模型
-    results = evaluator.evaluate_agent(
-        agent=agent,
-        num_episodes=args.eval_episodes,
-        render=not args.no_render
-    )
-
-    # 生成评估报告
-    eval_dir = Path(config['dirs']['eval_dir'])
-    eval_dir.mkdir(exist_ok=True)
-
-    report_path = eval_dir / 'evaluation_report.txt'
-    report = evaluator.create_performance_report(results, str(report_path))
-
-    # 生成评估图表
-    plot_path = eval_dir / 'evaluation_plots.png'
-    evaluator.plot_evaluation_results(results, str(plot_path))
-
-    if args.save_video and hasattr(results, 'frames') and results['frames']:
-        video_path = eval_dir / 'gameplay.mp4'
-        evaluator.create_gameplay_video(results['frames'], str(video_path))
-
-    print("\n📊 评估结果:")
-    print(f"  - 平均分数: {results['mean_score']:.2f} ± {results['std_score']:.2f}")
-    print(f"  - 最高分数: {results['max_score']}")
-    print(f"  - 平均奖励: {results['mean_reward']:+.3f}")
-    print(f"  - 报告已保存到: {report_path}")
 
 
 if __name__ == "__main__":
