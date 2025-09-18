@@ -177,8 +177,8 @@ def parse_args():
 
     parser.add_argument('--render', action='store_true',
                        help='训练时渲染游戏过程')
-    parser.add_argument('--render-delay', type=float, default=0.3,
-                       help='渲染延时时间（秒，默认0.3秒）')
+    parser.add_argument('--render-delay', type=float, default=0.2,
+                       help='渲染延时时间（秒，默认0.2秒）')
     parser.add_argument('--no-render', action='store_true',
                        help='评估时不渲染')
 

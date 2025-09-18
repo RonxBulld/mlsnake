@@ -326,8 +326,9 @@ trap cleanup EXIT
 
 # 检查并添加默认的model_path参数
 if [[ "$COMMAND" != *"--model-path"* ]]; then
-    print_info "添加默认模型路径参数..."
-    COMMAND="$COMMAND --model-path /root/autodl-tmp/models/snake_model.pth"
+    #print_info "添加默认模型路径参数..."
+    #COMMAND="$COMMAND --model-path /root/autodl-tmp/models/snake_model.pth"
+    true
 fi
 
 # 在远程服务器上执行训练

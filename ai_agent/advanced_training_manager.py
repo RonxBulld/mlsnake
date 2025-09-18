@@ -133,7 +133,7 @@ class AdvancedTrainingManager:
         device: str = 'auto',
         log_dir: str = './logs',
         render: bool = False,
-        render_delay: float = 0.3,
+        render_delay: float = 0.1,
         **algorithm_kwargs
     ):
         """

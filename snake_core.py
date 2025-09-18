@@ -302,7 +302,7 @@ def snake_game_step(
     steps: int = 0,
     score: int = 0,
     last_food_steps: int = 0,
-    max_starvation_steps: int = 100
+    max_starvation_steps: int = 200
 ) -> Tuple[GameStateTuple, bool, Optional[str]]:
     """
     贪吃蛇游戏的核心函数 - 纯函数，使用坐标序列表示游戏状态

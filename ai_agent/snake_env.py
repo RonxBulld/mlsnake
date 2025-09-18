@@ -178,11 +178,8 @@ class SnakeEnv(gym.Env):
             steps=self.current_step,
             score=self.score,
             last_food_steps=self.last_food_steps,
-            max_starvation_steps=100
+            max_starvation_steps=200
         )
-
-        # 更新状态
-        self.game_state = new_state
 
         # 更新方向
         from snake_core import get_new_direction
@@ -193,8 +190,16 @@ class SnakeEnv(gym.Env):
         if ate_food:
             self.score += 1
             self.last_food_steps = 0
+            # 食物被吃掉，需要生成新的食物
+            if new_state.food is None:
+                new_food = generate_random_food(new_state, self.width, self.height)
+                # 更新游戏状态中的食物位置
+                new_state = GameStateTuple(snake_body=new_state.snake_body, food=new_food)
         else:
             self.last_food_steps += 1
+
+        # 更新状态（在食物生成逻辑之后）
+        self.game_state = new_state
 
         self.current_step += 1
 
