@@ -340,9 +340,9 @@ def run_training(config: dict, args):
         visualizer.plot_training_history(
             rewards=training_stats['rewards'],
             scores=training_stats['scores'],
-            lengths=training_stats['rewards'],  # 近似用rewards长度
+            lengths=training_stats.get('lengths', training_stats['rewards']),  # 使用正确的episode lengths
             losses=training_stats.get('losses', []),
-            eval_scores=training_stats.get('evaluation_scores', []),
+            eval_scores=training_stats.get('eval_scores', []),  # 统一字段名称
             save_path=os.path.join(config['dirs']['log_dir'], 'training_curves.png')
         )
     else:

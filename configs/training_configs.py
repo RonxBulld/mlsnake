@@ -122,9 +122,9 @@ HIGH_PERFORMANCE_CONFIG.update({
         'batch_size': 128,
         'gamma': 0.995,
         'learning_rate': 5e-5,
-        'epsilon_start': 1.0,
+        'epsilon_start': 0.7,
         'epsilon_end': 0.02,
-        'epsilon_decay': 0.999,
+        'epsilon_decay': 0.99,
         'use_double_dqn': True,
     },
     'reward': {
@@ -145,9 +145,11 @@ EXPERIMENT_CONFIGS = {
     'high_performance': HIGH_PERFORMANCE_CONFIG,
 
     # 消融实验：不同奖励函数
-    'reward_basic': BASE_CONFIG.copy() | {'reward': {'type': 'basic'}},
-    'reward_distance': BASE_CONFIG.copy() | {'reward': {'type': 'distance'}},
-    'reward_advanced': BASE_CONFIG.copy() | {'reward': {'type': 'advanced'}},
+    'reward_basic': BASE_CONFIG.copy() | {'reward': {'type': 'basic', 'config': {}}},
+    'reward_distance': BASE_CONFIG.copy() | {'reward': {'type': 'distance', 'config': {}}},
+    'reward_advanced': BASE_CONFIG.copy() | {'reward': {'type': 'advanced', 'config': {}}},
+    'reward_aggressive': BASE_CONFIG.copy() | {'reward': {'type': 'aggressive', 'config': {}}},
+    'reward_progressive': BASE_CONFIG.copy() | {'reward': {'type': 'progressive', 'config': {}}},
 
     # 消融实验：不同网络架构
     'network_basic': BASE_CONFIG.copy() | {'network': {'use_dueling': False}},
