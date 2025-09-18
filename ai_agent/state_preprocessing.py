@@ -56,13 +56,12 @@ class BasicGridPreprocessor(StatePreprocessor):
     """
     基础网格预处理器
 
-    将游戏状态转换为二维网格格式（已归一化）：
-    - 0.0: 空地
-    - 0.33: 蛇身
-    - 0.67: 蛇头
-    - 1.0: 食物
+    将游戏状态转换为三通道网格格式，每个通道专门表示一种游戏元素：
+    - 通道0: 蛇身（1.0表示蛇身，0.0表示其他）
+    - 通道1: 蛇头（1.0表示蛇头，0.0表示其他）
+    - 通道2: 食物（1.0表示食物，0.0表示其他）
 
-    输出形状: (1, height, width)
+    输出形状: (3, height, width)
     输出范围: [0.0, 1.0]
     """
 
@@ -71,7 +70,7 @@ class BasicGridPreprocessor(StatePreprocessor):
 
     def preprocess(self, state: Dict[str, Any]) -> torch.Tensor:
         """
-        转换为基础网格格式
+        转换为三通道网格格式
 
         Args:
             state: 游戏状态字典，包含：
@@ -80,15 +79,14 @@ class BasicGridPreprocessor(StatePreprocessor):
                 - 'food': 食物坐标
 
         Returns:
-            二维网格张量，形状 (height, width)，已归一化到[0,1]范围
-            值编码（归一化后）:
-            0.0: 空地
-            0.33: 蛇身
-            0.67: 蛇头
-            1.0: 食物
+            三通道网格张量，形状 (3, height, width)
+            通道说明:
+            通道0: 蛇身（1.0表示蛇身位置，0.0表示其他）
+            通道1: 蛇头（1.0表示蛇头位置，0.0表示其他）
+            通道2: 食物（1.0表示食物位置，0.0表示其他）
         """
-        # 创建网格
-        grid = np.zeros((self.height, self.width), dtype=np.float32)
+        # 创建三通道网格
+        channels = np.zeros((3, self.height, self.width), dtype=np.float32)
 
         # 通用Point转换函数
         def convert_point(p):
@@ -108,30 +106,27 @@ class BasicGridPreprocessor(StatePreprocessor):
         snake_head = convert_point(snake_head)
         food = convert_point(food) if food else None
 
-        # 放置蛇身
+        # 通道0: 放置蛇身
         for x, y in snake_body:
             if 0 <= x < self.width and 0 <= y < self.height:
-                grid[y, x] = 1.0  # 蛇身
+                channels[0, y, x] = 1.0  # 蛇身
 
-        # 放置食物
-        if food:
-            x, y = food
-            # 坐标已经是整数类型（Point.x和Point.y都是int）
-            if 0 <= x < self.width and 0 <= y < self.height:
-                grid[y, x] = 3.0  # 食物
-
-        # 放置蛇头（最后放置，覆盖其他元素）
+        # 通道1: 放置蛇头
         if snake_head:
             x, y = snake_head
-            # 坐标已经是整数类型（Point.x和Point.y都是int）
             if 0 <= x < self.width and 0 <= y < self.height:
-                grid[y, x] = 2.0  # 蛇头
+                channels[1, y, x] = 1.0  # 蛇头
 
-        # 归一化：将0,1,2,3映射到[0,1]范围
-        return torch.FloatTensor(grid) / 3.0
+        # 通道2: 放置食物
+        if food:
+            x, y = food
+            if 0 <= x < self.width and 0 <= y < self.height:
+                channels[2, y, x] = 1.0  # 食物
+
+        return torch.FloatTensor(channels)
 
     def get_output_shape(self) -> Tuple[int, ...]:
-        return (self.height, self.width)
+        return (3, self.height, self.width)
 
 
 class DistanceBasedPreprocessor(StatePreprocessor):

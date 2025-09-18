@@ -35,7 +35,7 @@ class SnakeCNN(nn.Module):
     """
     贪吃蛇游戏的CNN网络架构 (优化版)
 
-    输入: 二维网格状态 (batch_size, 1, height, width)
+    输入: 二维网格状态 (batch_size, 3, height, width)
     输出: 3个动作的Q值 (batch_size, 3)
 
     优化特性：
@@ -59,8 +59,8 @@ class SnakeCNN(nn.Module):
         self.input_width = input_width
         self.num_actions = num_actions
 
-        # 卷积层1: 输入通道1 -> 输出通道64, 更大的初始容量
-        self.conv1 = nn.Conv2d(1, 64, kernel_size=3, stride=1, padding=1)
+        # 卷积层1: 输入通道3 -> 输出通道64, 更大的初始容量
+        self.conv1 = nn.Conv2d(3, 64, kernel_size=3, stride=1, padding=1)
         self.bn1 = nn.BatchNorm2d(64)
 
         # 卷积层2: 64 -> 128通道
@@ -144,7 +144,7 @@ class SnakeCNN(nn.Module):
         前向传播 (优化版)
 
         Args:
-            x: 输入张量，形状为 (batch_size, 1, height, width)
+            x: 输入张量，形状为 (batch_size, 3, height, width)
 
         Returns:
             Q值输出，形状为 (batch_size, num_actions)
@@ -195,6 +195,9 @@ class SnakeCNNDueling(nn.Module):
     这种架构将Q值分解为:
     Q(s,a) = V(s) + A(s,a)
     其中V(s)是状态价值，A(s,a)是动作优势
+
+    输入: 二维网格状态 (batch_size, 3, height, width)
+    输出: 3个动作的Q值 (batch_size, 3)
     """
 
     def __init__(self, input_height: int, input_width: int, num_actions: int = 3):
@@ -205,7 +208,7 @@ class SnakeCNNDueling(nn.Module):
         self.num_actions = num_actions
 
         # 特征提取层（与基础CNN相同）
-        self.conv1 = nn.Conv2d(1, 32, kernel_size=3, stride=1, padding=1)
+        self.conv1 = nn.Conv2d(3, 32, kernel_size=3, stride=1, padding=1)
         self.bn1 = nn.BatchNorm2d(32)
 
         self.conv2 = nn.Conv2d(32, 64, kernel_size=3, stride=1, padding=1)
@@ -258,7 +261,7 @@ class SnakeCNNDueling(nn.Module):
         Dueling DQN前向传播
 
         Args:
-            x: 输入张量，形状为 (batch_size, 1, height, width)
+            x: 输入张量，形状为 (batch_size, 3, height, width)
 
         Returns:
             Q值输出，形状为 (batch_size, num_actions)
@@ -334,13 +337,13 @@ if __name__ == "__main__":
 
         # 测试前向传播
         batch_size = 4
-        x = torch.randn(batch_size, 1, height, width)
+        x = torch.randn(batch_size, 3, height, width)
 
         with torch.no_grad():
             output = model(x)
             dueling_output = dueling_model(x)
 
-        print(f"输入形状: {x.shape}")
+        print(f"输入形状: {x.shape} (3通道)")
         print(f"基础CNN输出形状: {output.shape}")
         print(f"Dueling CNN输出形状: {dueling_output.shape}")
         assert output.shape == (batch_size, 3), f"输出形状错误: {output.shape}"
