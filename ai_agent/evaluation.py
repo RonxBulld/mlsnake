@@ -206,7 +206,23 @@ class ModelEvaluator:
         return results
 
     def _analyze_game_over_reasons(self, reasons: List[str]) -> Dict[str, Any]:
-        """分析游戏结束原因"""
+        """分析游戏结束原因的统计分布
+
+        统计各种游戏结束原因（撞墙、撞自己、饥饿等）的出现次数和百分比，
+        用于评估AI代理的性能特征和改进方向。
+
+        Args:
+            reasons: 游戏结束原因列表
+
+        Returns:
+            包含每种结束原因统计信息的字典，格式：
+            {
+                "reason_name": {
+                    "count": int,        # 出现次数
+                    "percentage": float  # 百分比
+                }
+            }
+        """
         reason_counts = defaultdict(int)
         for reason in reasons:
             reason_counts[reason] += 1

@@ -275,7 +275,13 @@ class DQNAgent:
         return loss.item()
 
     def update_epsilon(self):
-        """手动更新ε值"""
+        """更新探索率ε值
+
+        根据ε-贪婪策略的衰减参数更新当前的探索率。
+        探索率会随着训练进行逐渐降低，从epsilon_start衰减到epsilon_end。
+
+        更新公式: ε = max(ε_end, ε × ε_decay)
+        """
         self.epsilon = max(self.epsilon_end, self.epsilon * self.epsilon_decay)
 
 
@@ -338,23 +344,38 @@ class PrioritizedReplayBuffer:
         self.size = 0
 
     def push(self, experience: Experience):
-        """添加经验"""
+        """添加经验到优先回放缓冲区
+
+        如果缓冲区未满，将经验添加到末尾；如果已满，则覆盖最旧的经验。
+        新添加的经验会被赋予最高优先级，以确保在下次采样时被选中。
+
+        Args:
+            experience: 要添加的经验元组
+        """
         if self.size < self.capacity:
             self.buffer.append(experience)
             self.size += 1
         else:
             self.buffer[self.position] = experience
 
-        # 为新经验设置最大优先级
+        # 为新经验设置最大优先级，确保新经验有较高被采样的概率
         self.priorities[self.position] = self.priorities.max() if self.size > 1 else 1.0
         self.position = (self.position + 1) % self.capacity
 
     def sample(self, batch_size: int) -> Tuple[List[Experience], np.ndarray, np.ndarray]:
-        """
-        采样批次经验
+        """根据优先级采样批次经验
+
+        使用优先级经验回放算法，根据经验的优先级（TD误差）进行采样。
+        高优先级的经验有更高的被采样概率，这有助于学习更重要的经验。
+
+        Args:
+            batch_size: 采样批次大小
 
         Returns:
-            (experiences, weights, indices)
+            (experiences, weights, indices) 元组：
+            - experiences: 采样的经验列表
+            - weights: 重要性采样权重，用于纠正采样偏差
+            - indices: 采样的经验在缓冲区中的索引，用于后续优先级更新
         """
         if self.size < batch_size:
             return [], np.array([]), np.array([])
@@ -378,11 +399,24 @@ class PrioritizedReplayBuffer:
         return experiences, weights, indices
 
     def update_priorities(self, indices: np.ndarray, priorities: np.ndarray):
-        """更新优先级"""
+        """更新采样的经验的优先级
+
+        根据经验的TD误差更新其在缓冲区中的优先级。
+        具有更高TD误差的经验会被赋予更高的优先级，以便在后续采样中被更频繁选中。
+
+        Args:
+            indices: 要更新优先级的经验在缓冲区中的索引数组
+            priorities: 对应的优先级值数组，通常基于TD误差计算
+        """
         for idx, priority in zip(indices, priorities):
             self.priorities[idx] = priority
 
     def __len__(self):
+        """返回缓冲区中的经验数量
+
+        Returns:
+            int: 当前存储的经验数量
+        """
         return self.size
 
 

@@ -129,6 +129,15 @@ def print_config(config: Dict[str, Any], title: str = "训练配置"):
     print("=" * 50)
 
     def print_dict(d: Dict[str, Any], indent: int = 0):
+        """递归打印字典内容
+
+        以树状结构打印嵌套字典，便于查看配置信息。
+        使用缩进表示嵌套层级。
+
+        Args:
+            d: 要打印的字典
+            indent: 当前缩进级别
+        """
         for key, value in d.items():
             prefix = "  " * indent
             if isinstance(value, dict):

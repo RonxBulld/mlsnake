@@ -81,7 +81,14 @@ class Point:
         return f"Point({self.x}, {self.y})"
 
     def __iter__(self):
-        """支持解包操作"""
+        """支持解包操作
+
+        支持将Point对象解包为x和y坐标的元组形式。
+        用于在需要同时获取x和y坐标的场景中。
+
+        Yields:
+            int: 依次返回x坐标和y坐标
+        """
         yield self.x
         yield self.y
 
@@ -93,12 +100,24 @@ class GameState(Enum):
     SNAKE_HEAD = 2 # 蛇头
     FOOD = 3       # 食物
 
-    def __str__(self):
-        """返回枚举值的字符串表示"""
+    def __str__(self) -> str:
+        """返回枚举值的字符串表示
+
+        将枚举值转换为小写字符串形式，用于显示和调试。
+
+        Returns:
+            str: 枚举值的名称小写形式（如'empty', 'snake_head'）
+        """
         return self.name.lower()
 
-    def __int__(self):
-        """返回枚举值的整数表示"""
+    def __int__(self) -> int:
+        """返回枚举值的整数表示
+
+        将枚举值转换为对应的整数值，用于网格编码和数值计算。
+
+        Returns:
+            int: 枚举值对应的整数（0=EMPTY, 1=SNAKE_BODY, 2=SNAKE_HEAD, 3=FOOD）
+        """
         return self.value
 
 # 新的游戏状态数据结构
@@ -609,6 +628,20 @@ def state_to_grid(width: int, height: int, snake_body: List[Union[Point, Tuple[i
 
     # 辅助函数：将Point或tuple转换为坐标元组（保持向后兼容）
     def to_coords(pos):
+        """将位置对象转换为坐标元组格式
+
+        支持Point对象和(x,y)元组两种输入格式，统一转换为(x,y)元组输出。
+        用于保持向后兼容性，同时支持新的Point对象接口。
+
+        Args:
+            pos: 位置对象，可以是Point对象或(x,y)元组
+
+        Returns:
+            (x, y)坐标元组
+
+        Raises:
+            TypeError: 当输入不是Point对象或有效元组时抛出
+        """
         if isinstance(pos, Point):
             return (pos.x, pos.y)
         elif isinstance(pos, tuple) and len(pos) == 2:

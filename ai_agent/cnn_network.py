@@ -117,7 +117,16 @@ class SnakeCNN(nn.Module):
         self._initialize_weights()
 
     def _initialize_weights(self):
-        """初始化网络权重"""
+        """初始化网络权重参数
+
+        使用Kaiming正态分布初始化卷积层权重，使用常数初始化偏置。
+        这种初始化方法有助于缓解梯度消失问题，提高网络训练稳定性。
+
+        初始化策略：
+        - 卷积层：Kaiming正态分布（fan_out模式），偏置初始化为0
+        - 批归一化层：权重初始化为1，偏置初始化为0
+        - 全连接层：Kaiming正态分布（fan_in模式），偏置初始化为0
+        """
         for m in self.modules():
             if isinstance(m, nn.Conv2d):
                 nn.init.kaiming_normal_(m.weight, mode='fan_out', nonlinearity='relu')

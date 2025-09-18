@@ -15,33 +15,37 @@ from snake_core import (
 
 
 def test_basic_movement():
-    """测试基本移动"""
+    """测试蛇的基本移动功能
+
+    验证蛇在不同动作（直行、左转、右转）下的移动行为是否正确。
+    测试包括状态转换和网格表示的正确性。
+    """
     print("=== 测试基本移动 ===")
     initial_state = create_initial_state(10, 10)
-    # 转换为网格用于显示
+    # 转换为网格用于显示和验证
     grid = state_to_grid(10, 10, initial_state.snake_body, initial_state.head, initial_state.food)
     snake_body, snake_head, food = grid_to_state(grid)
     direction = 'right'  # 默认朝向
 
     print(f"初始状态: 蛇头={snake_head}, 蛇身={snake_body}, 食物={food}")
 
-    # 直行
+    # 测试直行动作
     new_state, game_over, reason = snake_game_step(initial_state, 10, 10, direction, 'straight')
-    # 转换为网格用于显示
+    # 转换为网格用于显示和验证
     new_grid = state_to_grid(10, 10, new_state.snake_body, new_state.head, new_state.food)
     new_snake_body, new_snake_head, new_food = grid_to_state(new_grid)
     print(f"直行: 蛇头从 {snake_head} 到 {new_snake_head}")
 
-    # 左转
+    # 测试左转动作
     new_state2, game_over, reason = snake_game_step(new_state, 10, 10, 'right', 'left')
-    # 转换为网格用于显示
+    # 转换为网格用于显示和验证
     new_grid2 = state_to_grid(10, 10, new_state2.snake_body, new_state2.head, new_state2.food)
     new_snake_body2, new_snake_head2, new_food2 = grid_to_state(new_grid2)
     print(f"左转: 蛇头从 {new_snake_head} 到 {new_snake_head2}")
 
-    # 右转
+    # 测试右转动作
     new_state3, game_over, reason = snake_game_step(new_state, 10, 10, 'right', 'right')
-    # 转换为网格用于显示
+    # 转换为网格用于显示和验证
     new_grid3 = state_to_grid(10, 10, new_state3.snake_body, new_state3.head, new_state3.food)
     new_snake_body3, new_snake_head3, new_food3 = grid_to_state(new_grid3)
     print(f"右转: 蛇头从 {new_snake_head} 到 {new_snake_head3}")

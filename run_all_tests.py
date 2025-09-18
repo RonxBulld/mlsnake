@@ -128,7 +128,12 @@ def run_all_tests(include_debug=False):
 
 
 def main():
-    """主函数"""
+    """主函数：测试运行脚本的入口点
+
+    解析命令行参数并执行所有测试文件。
+    支持包含调试脚本和详细输出的选项。
+    处理各种异常情况并提供适当的退出码。
+    """
     parser = argparse.ArgumentParser(description='运行贪吃蛇游戏测试')
     parser.add_argument('--debug', action='store_true',
                        help='包含调试脚本 (debug/ 目录)')

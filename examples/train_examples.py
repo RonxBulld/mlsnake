@@ -11,7 +11,18 @@ import os
 
 
 def run_command(cmd, description):
-    """运行命令并显示描述"""
+    """运行训练命令并显示执行状态
+
+    执行指定的训练命令，并在控制台显示格式化的执行信息。
+    支持键盘中断和异常处理，提供友好的用户反馈。
+
+    Args:
+        cmd: 要执行的命令列表（如['python3', 'train.py', '--config', 'basic']）
+        description: 命令的描述信息，用于显示给用户
+
+    Returns:
+        bool: 命令是否执行成功（返回码为0）
+    """
     print(f"\n{'='*60}")
     print(f"🎯 {description}")
     print(f"命令: {' '.join(cmd)}")
@@ -29,7 +40,11 @@ def run_command(cmd, description):
 
 
 def main():
-    """主函数"""
+    """主函数：训练示例脚本的入口点
+
+    展示如何使用train.py进行DQN算法训练的完整示例。
+    显示可用的配置选项和训练场景，为用户提供使用指导。
+    """
     print("🐍 贪吃蛇AI训练示例")
     print("=" * 60)
     print("展示如何使用train.py进行DQN算法训练")

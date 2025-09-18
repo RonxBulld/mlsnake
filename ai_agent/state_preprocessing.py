@@ -313,13 +313,27 @@ class VisionBasedPreprocessor(StatePreprocessor):
 
     def _extract_vision(self, grid: np.ndarray, hx: int, hy: int,
                        direction: 'Point', vision_size: int) -> np.ndarray:
-        """提取特定方向的视野"""
+        """提取蛇头朝向特定方向的视野区域
+
+        从蛇头位置出发，按照指定的朝向提取一个视野范围内的网格信息。
+        这个视野是相对于蛇头的局部坐标系，通过旋转和平移变换得到。
+
+        Args:
+            grid: 完整的游戏网格
+            hx, hy: 蛇头在世界坐标中的位置
+            direction: 蛇头的朝向向量（Point对象）
+            vision_size: 视野的大小（奇数，如7x7）
+
+        Returns:
+            视野网格，形状为(vision_size, vision_size)
+            视野中心对应蛇头位置，边界外区域设为-1.0表示墙壁
+        """
         vision = np.zeros((vision_size, vision_size), dtype=np.float32)
         half = vision_size // 2
 
         for dy in range(-half, half + 1):
             for dx in range(-half, half + 1):
-                # 计算世界坐标
+                # 计算世界坐标：通过旋转矩阵变换将局部视野坐标转换为世界坐标
                 wx = hx + dx * direction.x + dy * direction.y
                 wy = hy + dx * direction.y + dy * direction.x
 
@@ -327,7 +341,7 @@ class VisionBasedPreprocessor(StatePreprocessor):
                 if 0 <= wx < self.width and 0 <= wy < self.height:
                     vision[dy + half, dx + half] = grid[wy, wx]
                 else:
-                    # 边界外设为墙壁
+                    # 边界外设为墙壁（-1.0表示障碍物）
                     vision[dy + half, dx + half] = -1.0
 
         return vision

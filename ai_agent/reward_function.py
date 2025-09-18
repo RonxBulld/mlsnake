@@ -85,7 +85,18 @@ class SimplifiedRewardFunction(RewardFunction):
         self.previous_distance = None
 
     def _calculate_manhattan_distance(self, head, food) -> float:
-        """计算曼哈顿距离"""
+        """计算蛇头到食物的曼哈顿距离
+
+        曼哈顿距离是两个点在网格上的最短路径长度（不允许对角移动）。
+        用于奖励函数中评估蛇头距离食物的远近。
+
+        Args:
+            head: 蛇头位置，支持Point对象或(x,y)元组
+            food: 食物位置，支持Point对象或(x,y)元组
+
+        Returns:
+            曼哈顿距离（整数值）
+        """
         head_x, head_y = (head.x, head.y) if hasattr(head, 'x') else (head[0], head[1])
         food_x, food_y = (food.x, food.y) if hasattr(food, 'x') else (food[0], food[1])
         return abs(head_x - food_x) + abs(head_y - food_y)

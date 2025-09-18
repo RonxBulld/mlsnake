@@ -14,7 +14,18 @@ from snake_core import (
 
 
 def print_grid(grid, title=""):
-    """打印网格状态"""
+    """打印游戏网格的可视化状态
+
+    将数值网格转换为易读的字符表示：
+    - 空地: 空格
+    - 蛇身: ░░
+    - 蛇头: ██
+    - 食物: 🍎
+
+    Args:
+        grid: 二维numpy数组，表示游戏网格状态
+        title: 可选的标题，用于标识当前状态
+    """
     if title:
         print(f"\n{title}")
     print("-" * (grid.shape[1] * 2 + 1))

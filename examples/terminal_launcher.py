@@ -37,7 +37,12 @@ from snake_core import (
 
 
 def clear_screen():
-    """清屏函数"""
+    """清空终端屏幕
+
+    根据操作系统类型执行相应的清屏命令：
+    - Windows: 使用'cls'命令
+    - Unix/Linux/macOS: 使用'clear'命令
+    """
     os.system('cls' if os.name == 'nt' else 'clear')
 
 
@@ -364,7 +369,11 @@ def game_loop(stdscr):
 
 
 def main():
-    """主函数"""
+    """主函数：终端贪吃蛇游戏的入口点
+
+    使用curses库启动终端游戏界面，初始化游戏循环。
+    处理游戏的启动和基本的异常处理。
+    """
     curses.wrapper(game_loop)
 
 
