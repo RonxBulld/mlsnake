@@ -206,13 +206,22 @@ class AdvancedTrainingManager:
             # 更新统计信息
             self._update_training_stats(episode_stats)
 
-            # 定期进度提示（每一局都打印）
+            # 每一局都打印进度提示
             if True:
                 elapsed_time = time.time() - self.start_time
-                # 使用最近50个episode的数据进行平均，与TrainingManager保持一致
-                window_size = min(50, len(self.training_stats['scores']))
-                recent_scores = self.training_stats['scores'][-window_size:] if self.training_stats['scores'] else [0]
-                recent_rewards = self.training_stats['rewards'][-window_size:] if self.training_stats['rewards'] else [0]
+
+                # 计算统计数据 - 使用更合适的窗口大小
+                # 对于每一局都打印的情况，使用较小的窗口以便更敏感地反映变化
+                recent_window = min(20, len(self.training_stats['scores']))
+                if len(self.training_stats['scores']) >= recent_window:
+                    recent_scores = self.training_stats['scores'][-recent_window:]
+                    recent_rewards = self.training_stats['rewards'][-recent_window:]
+                    avg_recent_score = np.mean(recent_scores)
+                    avg_recent_reward = np.mean(recent_rewards)
+                else:
+                    # 训练初期使用全局平均值
+                    avg_recent_score = np.mean(self.training_stats['scores']) if self.training_stats['scores'] else 0
+                    avg_recent_reward = np.mean(self.training_stats['rewards']) if self.training_stats['rewards'] else 0
 
                 # 构建原因信息部分
                 reason_info = ""
@@ -221,8 +230,8 @@ class AdvancedTrainingManager:
 
                 print(f"📊 Episode {episode:4d} | 分数: {episode_stats['score']:3.0f} | "
                       f"步数: {episode_stats['steps']:4d} | "
-                      f"奖励: {np.mean(recent_rewards):6.1f} | "
-                      f"平均分数: {np.mean(recent_scores):4.1f} | "
+                      f"奖励: {episode_stats['total_reward']:6.1f} | "
+                      f"近期平均: {avg_recent_score:4.1f} | "
                       f"ε: {getattr(self.agent, 'epsilon', 0):.3f} | "
                       f"用时: {elapsed_time/60:.1f}min{reason_info}")
 
