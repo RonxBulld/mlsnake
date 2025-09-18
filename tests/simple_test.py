@@ -41,26 +41,18 @@ def test_config():
         from configs.training_configs import get_config
 
         # 测试基础配置
-        config = get_config('quick_train')
+        config = get_config()
         if 'algorithm' in config:
             print("✅ 配置系统支持算法选择")
         else:
             print("❌ 配置系统缺少算法字段")
             return False
 
-        # 测试新算法配置
-        rainbow_config = get_config('rainbow_quick')
-        if rainbow_config.get('algorithm') == 'rainbow_dqn':
-            print("✅ Rainbow DQN配置正确")
+        # 验证配置完整性
+        if 'dqn' in config and 'env' in config and 'training' in config:
+            print("✅ 配置结构完整")
         else:
-            print("❌ Rainbow DQN配置错误")
-            return False
-
-        ppo_config = get_config('ppo_quick')
-        if ppo_config.get('algorithm') == 'ppo':
-            print("✅ PPO配置正确")
-        else:
-            print("❌ PPO配置错误")
+            print("❌ 配置结构不完整")
             return False
 
         return True

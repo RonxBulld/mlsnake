@@ -35,18 +35,11 @@ def main():
     try:
         from configs.training_configs import get_config
 
-        config = get_config('rainbow_quick')
-        if config.get('algorithm') == 'rainbow_dqn':
-            print("✅ Rainbow配置")
+        config = get_config()
+        if config.get('algorithm') == 'dqn':
+            print("✅ DQN配置")
         else:
-            print("❌ Rainbow配置")
-            return 1
-
-        config = get_config('ppo_quick')
-        if config.get('algorithm') == 'ppo':
-            print("✅ PPO配置")
-        else:
-            print("❌ PPO配置")
+            print("❌ DQN配置")
             return 1
 
     except Exception as e:

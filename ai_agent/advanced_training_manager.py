@@ -18,9 +18,10 @@ from collections import deque
 import matplotlib.pyplot as plt
 import pandas as pd
 
-from snake_core import create_initial_state, snake_game_step, GameStateTuple
+# 不再直接使用snake_core，通过SnakeEnv接口调用
 from .dqn_agent import DQNAgent
 from .reward_function import create_reward_function
+from .snake_env import SnakeEnv
 
 
 class AdvancedTrainingManager:
@@ -40,7 +41,7 @@ class AdvancedTrainingManager:
         save_freq: int = 500,
         eval_freq: int = 100,
         eval_episodes: int = 10,
-        reward_type: str = 'advanced',
+        reward_type: str = 'simplified',
         reward_config: Optional[Dict[str, Any]] = None,
         preprocessor_type: str = 'basic',
         device: str = 'auto',
@@ -61,7 +62,7 @@ class AdvancedTrainingManager:
             save_freq: 模型保存频率
             eval_freq: 评估频率
             eval_episodes: 评估时测试的轮数
-            reward_type: 奖励函数类型 ('basic', 'advanced')
+            reward_type: 奖励函数类型 ('simplified')
             reward_config: 奖励函数配置参数
             preprocessor_type: 状态预处理器类型 ('basic', 'distance', 'vision')
             device: 计算设备
@@ -86,14 +87,24 @@ class AdvancedTrainingManager:
         os.makedirs(save_dir, exist_ok=True)
         os.makedirs(log_dir, exist_ok=True)
 
-        # 初始化奖励函数
+        # 创建Snake环境（使用标准Gymnasium接口）
+        self.env = SnakeEnv(
+            width=width,
+            height=height,
+            max_steps=max_steps_per_episode,
+            reward_type=reward_type,
+            preprocessor_type=preprocessor_type,
+            render_mode=None,  # 训练时不渲染
+            **(reward_config or {})
+        )
+
+        # 初始化奖励函数（用于兼容性，但主要使用环境中的）
         self.reward_function = create_reward_function(reward_type, reward_config)
 
-        # 初始化状态预处理器
-        from .state_preprocessing import create_preprocessor
-        self.state_preprocessor = create_preprocessor(preprocessor_type, width, height)
+        # 初始化状态预处理器（从环境获取）
+        self.state_preprocessor = self.env.preprocessor
 
-        # 创建算法代理
+        # 创建算法代理（使用优化参数）
         self.agent = self._create_agent(algorithm, algorithm_kwargs)
 
         # 训练统计
@@ -107,6 +118,19 @@ class AdvancedTrainingManager:
             'eval_scores': [],  # 统一字段名称
             'eval_rewards': []   # 统一字段名称
         }
+
+        # Action记录相关
+        self.action_log_path = os.path.join(log_dir, 'action_log.txt')
+        self.action_mapping = {0: '←', 1: '→', 2: '↑'}  # 0:左转, 1:右转, 2:直行
+
+        # 初始化Action日志文件
+        try:
+            with open(self.action_log_path, 'w', encoding='utf-8') as f:
+                f.write("# 贪吃蛇AI Action记录日志\n")
+                f.write("# Action符号说明: ←=左转, →=右转, ↑=直行\n")
+                f.write("# 格式: Episode X: 分数=Y, 步数=Z, Actions=序列\n\n")
+        except Exception as e:
+            print(f"⚠️ 警告: 初始化Action日志文件失败: {e}")
 
         # 训练状态
         self.current_episode = 0
@@ -133,20 +157,25 @@ class AdvancedTrainingManager:
             use_dueling=kwargs.get('use_dueling', False)
         )
 
+        # 优化后的训练参数
+        optimized_params = {
+            'memory_size': kwargs.get('memory_size', 50000),      # 更大的经验回放缓冲区
+            'batch_size': kwargs.get('batch_size', 128),          # 更大的批次大小
+            'gamma': kwargs.get('gamma', 0.99),
+            'learning_rate': kwargs.get('learning_rate', 5e-5),   # 更小的学习率
+            'epsilon_start': kwargs.get('epsilon_start', 1.0),
+            'epsilon_end': kwargs.get('epsilon_end', 0.02),        # 更高的最终探索率
+            'epsilon_decay': kwargs.get('epsilon_decay', 0.999),   # 更慢的探索衰减
+            'target_update_freq': kwargs.get('target_update_freq', 2000),  # 更频繁的目标网络更新
+            'use_double_dqn': kwargs.get('use_double_dqn', True),
+        }
+
         return DQNAgent(
             network=network,
             state_shape=(self.height, self.width),
             num_actions=3,
-            memory_size=kwargs.get('memory_size', 10000),
-            batch_size=kwargs.get('batch_size', 64),
-            gamma=kwargs.get('gamma', 0.99),
-            learning_rate=kwargs.get('learning_rate', 1e-4),
-            epsilon_start=kwargs.get('epsilon_start', 1.0),
-            epsilon_end=kwargs.get('epsilon_end', 0.01),
-            epsilon_decay=kwargs.get('epsilon_decay', 0.995),
-            target_update_freq=kwargs.get('target_update_freq', 1000),
-            use_double_dqn=kwargs.get('use_double_dqn', True),
-            device=self.device
+            device=self.device,
+            **optimized_params
         )
 
     def train(self, render: bool = False) -> Dict[str, Any]:
@@ -222,35 +251,10 @@ class AdvancedTrainingManager:
 
         return self.get_training_summary()
 
-    def _state_to_dict(self, state: GameStateTuple) -> Dict[str, Any]:
-        """将游戏状态转换为字典"""
-        def point_to_tuple(p):
-            return (p.x, p.y) if hasattr(p, 'x') and hasattr(p, 'y') else p
-
-        return {
-            'snake_body': [point_to_tuple(p) for p in state.snake_body],
-            'snake_head': point_to_tuple(state.head),
-            'food': point_to_tuple(state.food) if state.food else None
-        }
-
     def _train_episode(self, render: bool = False) -> Dict[str, Any]:
-        """训练单个episode"""
-        # 初始化游戏状态
-        game_state = create_initial_state(self.width, self.height)
-        direction = 'right'  # 初始朝向
-
-        # 确保有有效的食物位置
-        if game_state.food is None:
-            from snake_core import generate_random_food
-            food = generate_random_food(game_state, self.width, self.height)
-            if food == (-1, -1):
-                # 如果无法生成食物，使用默认位置
-                food = (self.width - 1, self.height - 1)
-            game_state = GameStateTuple(snake_body=list(game_state.snake_body), food=food)
-
-        # 创建状态字典
-        state_dict = self._state_to_dict(game_state)
-        state_tensor = self.state_preprocessor.preprocess(state_dict)
+        """训练单个episode - 使用SnakeEnv"""
+        # 重置环境
+        obs, info = self.env.reset()
 
         episode_stats = {
             'score': 0,
@@ -259,83 +263,51 @@ class AdvancedTrainingManager:
             'loss': None
         }
 
+        # 初始化Action记录
+        action_sequence = []
+
         for step in range(self.max_steps_per_episode):
             # 选择动作
-            action = self.agent.select_action(state_tensor.numpy())
+            action = self.agent.select_action(obs)
 
-            # 将整数动作转换为字符串
-            action_mapping = {0: 'left', 1: 'right', 2: 'straight'}
-            action_str = action_mapping.get(action, 'straight')
+            # 记录Action
+            action_symbol = self.action_mapping.get(action, '?')
+            action_sequence.append(action_symbol)
 
-            # 执行动作
-            next_state, game_over, reason = snake_game_step(
-                state=game_state,
-                width=self.width,
-                height=self.height,
-                direction=direction,
-                action=action_str
-            )
-
-            # 检查是否吃到食物
-            ate_food = len(next_state.snake_body) > len(game_state.snake_body)
-
-            # 如果吃到食物，生成新食物
-            if ate_food and next_state.food is None:
-                from snake_core import generate_random_food
-                new_food = generate_random_food(next_state, self.width, self.height)
-                if new_food == (-1, -1):
-                    new_food = (self.width - 1, self.height - 1)
-                next_state = GameStateTuple(snake_body=list(next_state.snake_body), food=new_food)
-
-            # 更新方向
-            from snake_core import get_new_direction
-            direction = get_new_direction(direction, action_str)
-
-            # 计算奖励
-            reward_info = {
-                'game_over': game_over,
-                'reason': reason,
-                'ate_food': ate_food,
-                'snake_head': next_state.snake_head,
-                'snake_body': next_state.snake_body,
-                'food': next_state.food,
-                'width': self.width,
-                'height': self.height,
-                'steps': step
-            }
-            reward = self.reward_function.calculate_reward(reward_info)
-
-            # 预处理下一状态
-            next_state_dict = self._state_to_dict(next_state)
-            next_state_tensor = self.state_preprocessor.preprocess(next_state_dict)
+            # 执行动作（使用SnakeEnv的标准step接口）
+            next_obs, reward, terminated, truncated, info = self.env.step(action)
 
             # 存储经验
-            self.agent.store_experience(state_tensor.numpy(), action, reward, next_state_tensor.numpy(), game_over)
+            done = terminated or truncated
+            self.agent.store_experience(obs, action, reward, next_obs, done)
 
             # 更新状态
-            game_state = next_state
-            state_dict = next_state_dict
-            state_tensor = next_state_tensor
+            obs = next_obs
 
             # 更新统计
             episode_stats['total_reward'] += reward
             episode_stats['steps'] += 1
-            if ate_food:
+            if info.get('ate_food', False):
                 episode_stats['score'] += 1
 
-
             # 检查游戏结束
-            if game_over:
+            if terminated:
                 # 将游戏结束原因添加到统计信息中
-                if reason:
+                game_over_reason = info.get('game_over_reason')
+                if game_over_reason:
                     reason_desc = {
                         'hit_wall': '撞墙',
                         'hit_self': '撞到自己',
                         'starvation': '长时间未进食'
-                    }.get(reason, reason)
+                    }.get(game_over_reason, game_over_reason)
                     episode_stats['reason_desc'] = reason_desc
                 else:
                     episode_stats['reason_desc'] = None
+                break
+
+            # 检查截断（达到最大步数）
+            if truncated:
+                episode_stats['reason_desc'] = '达到最大步数'
                 break
 
         # DQN算法在episode结束时训练
@@ -345,90 +317,51 @@ class AdvancedTrainingManager:
                 episode_stats['loss'] = loss
 
         self.total_steps += episode_stats['steps']
+
+        # 保存Action序列到日志文件
+        self._save_action_sequence_to_log(episode_stats['score'], episode_stats['steps'], action_sequence)
+
         return episode_stats
 
-    def _create_state_info(self, state: Dict, action: int, next_grid_state: np.ndarray) -> Dict[str, Any]:
-        """创建状态信息字典供奖励函数使用"""
-        return {
-            'game_over': next_grid_state['game_over'],
-            'reason': next_grid_state.get('reason'),
-            'ate_food': next_grid_state['ate_food'],
-            'snake_head': state['snake_head'],
-            'snake_body': state['snake_body'],
-            'food': state['food'],
-            'width': self.width,
-            'height': self.height,
-            'steps': self.total_steps,
-            'action': action
-        }
-
-    def _grid_to_dict_state(self, grid_state) -> Dict[str, Any]:
-        """将网格状态转换为字典状态"""
-        return {
-            'snake_body': [(p.x, p.y) for p in grid_state.snake_body],
-            'snake_head': (grid_state.snake_body[0].x, grid_state.snake_body[0].y) if grid_state.snake_body else (0, 0),
-            'food': (grid_state.food.x, grid_state.food.y) if grid_state.food else None
-        }
+    def _save_action_sequence_to_log(self, score: int, steps: int, action_sequence: List[str]):
+        """将Action序列保存到日志文件"""
+        try:
+            with open(self.action_log_path, 'a', encoding='utf-8') as f:
+                # 写入局数信息和Action序列
+                action_string = ''.join(action_sequence)
+                f.write(f"Episode {self.current_episode}: 分数={score}, 步数={steps}, Actions={action_string}\n")
+        except Exception as e:
+            print(f"⚠️ 警告: 保存Action日志失败: {e}")
 
     def _evaluate_agent(self) -> Dict[str, Any]:
-        """评估代理性能"""
+        """评估代理性能 - 使用SnakeEnv"""
         scores = []
         rewards = []
 
         for _ in range(self.eval_episodes):
-            grid_state = create_initial_state(self.width, self.height)
-            state = self._grid_to_dict_state(grid_state)
-            direction = 'right'  # 初始朝向
+            # 使用SnakeEnv进行评估
+            obs, info = self.env.reset()
             episode_score = 0
             episode_reward = 0.0
             steps = 0
 
-            game_over = False
-            while not game_over and steps < self.max_steps_per_episode:
+            terminated = False
+            truncated = False
+
+            while not (terminated or truncated) and steps < self.max_steps_per_episode:
                 # 评估模式：不探索
-                state_tensor = self.state_preprocessor.preprocess(state)
+                action = self.agent.select_action(obs, training=False)
 
-                action = self.agent.select_action(state_tensor.numpy(), training=False)
+                # 执行动作
+                next_obs, reward, terminated, truncated, info = self.env.step(action)
 
-                # 将整数动作转换为字符串
-                action_mapping = {0: 'left', 1: 'right', 2: 'straight'}
-                action_str = action_mapping.get(action, 'straight')
-
-                next_grid, game_over, reason = snake_game_step(
-                    state=grid_state,
-                    width=self.width,
-                    height=self.height,
-                    direction=direction,
-                    action=action_str
-                )
-
-                # 创建网格状态字典
-                next_grid_state = {
-                    'grid': next_grid,
-                    'game_over': game_over,
-                    'ate_food': 'ate_food' in str(reason) if reason else False,
-                    'reason': reason
-                }
-
-                # 更新方向
-                if action == 'left':
-                    direction_map = {'up': 'left', 'left': 'down', 'down': 'right', 'right': 'up'}
-                    direction = direction_map[direction]
-                elif action == 'right':
-                    direction_map = {'up': 'right', 'right': 'down', 'down': 'left', 'left': 'up'}
-                    direction = direction_map[direction]
-
-                next_state_dict = self._grid_to_dict_state(next_grid_state['grid'])
-                state_info = self._create_state_info(state, action, next_grid_state)
-                reward = self.reward_function.calculate_reward(state_info)
-
+                # 累积奖励和分数
                 episode_reward += reward
-                if next_grid_state['ate_food']:
+                if info.get('ate_food', False):
                     episode_score += 1
 
-                grid_state = next_grid_state['grid']  # 保持为numpy数组
-                state = next_state_dict
-                game_over = next_grid_state['game_over']
+                # 更新状态
+                obs = next_obs
                 steps += 1
 
             scores.append(episode_score)
@@ -437,9 +370,9 @@ class AdvancedTrainingManager:
         return {
             'mean_score': np.mean(scores),
             'std_score': np.std(scores),
+            'max_score': max(scores),
             'mean_reward': np.mean(rewards),
-            'std_reward': np.std(rewards),
-            'max_score': max(scores)
+            'std_reward': np.std(rewards)
         }
 
     def _update_training_stats(self, episode_stats: Dict[str, Any]):

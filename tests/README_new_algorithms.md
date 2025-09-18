@@ -73,7 +73,7 @@ python tests/minimal_test.py
 
 2. **配置错误**：
    ```bash
-   python -c "from configs.training_configs import get_config; print(get_config('quick_train'))"
+   python -c "from configs.training_configs import get_config; print(get_config())"
    ```
 
 3. **依赖问题**：

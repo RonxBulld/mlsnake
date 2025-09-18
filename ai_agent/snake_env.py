@@ -36,7 +36,7 @@ class SnakeEnv(gym.Env):
         width: int = 20,
         height: int = 20,
         max_steps: int = 1000,
-        reward_type: str = 'advanced',
+        reward_type: str = 'simplified',
         preprocessor_type: str = 'basic',
         render_mode: Optional[str] = None,
         **kwargs
@@ -192,6 +192,7 @@ class SnakeEnv(gym.Env):
             'steps': self.current_step
         }
         reward = self.reward_function.calculate_reward(reward_info)
+        # print(f"奖励: {reward}({self.total_reward}->{self.total_reward + reward})")
         self.total_reward += reward
 
         # 获取新观察
@@ -337,7 +338,7 @@ class SnakeEnvPixel(gym.Env):
         height: int = 20,
         pixel_size: int = 10,
         max_steps: int = 1000,
-        reward_type: str = 'advanced',
+        reward_type: str = 'simplified',
         render_mode: Optional[str] = None
     ):
         """
@@ -455,7 +456,7 @@ gym.register(
         'width': 20,
         'height': 20,
         'max_steps': 1000,
-        'reward_type': 'advanced',
+        'reward_type': 'simplified',
         'preprocessor_type': 'basic'
     }
 )

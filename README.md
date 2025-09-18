@@ -28,7 +28,7 @@ mlsnake/
 │   ├── dqn_agent.py            # DQN算法实现
 │   ├── reward_function.py      # 奖励函数设计
 │   ├── state_preprocessing.py  # 状态预处理
-│   ├── training_manager.py     # 训练管理器
+#   ├── training_manager.py     # 已移除，统一使用AdvancedTrainingManager
 │   ├── advanced_training_manager.py # 高级训练管理器
 │   ├── snake_env.py           # Gymnasium环境包装器
 │   ├── evaluation.py          # 评估和测试工具
@@ -96,10 +96,10 @@ python3 train.py --config debug
 
 ```python
 # DQN训练示例
-from ai_agent.training_manager import TrainingManager
+from ai_agent.advanced_training_manager import AdvancedTrainingManager
 
 # 创建训练管理器
-manager = TrainingManager(
+manager = AdvancedTrainingManager(
     width=20,
     height=20,
     max_episodes=1000,
@@ -197,7 +197,7 @@ print(f"训练完成！最佳分数: {results['best_score']}")
 框架支持三种主要集成模式：
 
 **标准训练模式**：
-- 使用内置TrainingManager进行端到端训练
+- 使用内置AdvancedTrainingManager进行端到端训练
 - 支持多种预配置和自定义参数设置
 - 自动处理模型保存、日志记录和性能监控
 

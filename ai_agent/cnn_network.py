@@ -11,12 +11,37 @@ import torch.nn.functional as F
 from typing import Tuple
 
 
+class ResidualBlock(nn.Module):
+    """
+    残差块 - 增强特征提取能力
+    """
+    def __init__(self, channels: int):
+        super(ResidualBlock, self).__init__()
+        self.conv1 = nn.Conv2d(channels, channels, kernel_size=3, stride=1, padding=1)
+        self.bn1 = nn.BatchNorm2d(channels)
+        self.conv2 = nn.Conv2d(channels, channels, kernel_size=3, stride=1, padding=1)
+        self.bn2 = nn.BatchNorm2d(channels)
+
+    def forward(self, x):
+        residual = x
+        x = F.relu(self.bn1(self.conv1(x)))
+        x = self.bn2(self.conv2(x))
+        x += residual  # 残差连接
+        x = F.relu(x)
+        return x
+
+
 class SnakeCNN(nn.Module):
     """
-    贪吃蛇游戏的CNN网络架构
+    贪吃蛇游戏的CNN网络架构 (优化版)
 
     输入: 二维网格状态 (batch_size, 1, height, width)
     输出: 3个动作的Q值 (batch_size, 3)
+
+    优化特性：
+    - 残差连接增强梯度流动
+    - 注意力机制聚焦重要区域
+    - 更大的网络容量
     """
 
     def __init__(self, input_height: int, input_width: int, num_actions: int = 3):
@@ -34,20 +59,33 @@ class SnakeCNN(nn.Module):
         self.input_width = input_width
         self.num_actions = num_actions
 
-        # 卷积层1: 输入通道1 -> 输出通道32, 卷积核3x3, 填充1保持尺寸
-        self.conv1 = nn.Conv2d(1, 32, kernel_size=3, stride=1, padding=1)
-        self.bn1 = nn.BatchNorm2d(32)  # 批归一化
+        # 卷积层1: 输入通道1 -> 输出通道64, 更大的初始容量
+        self.conv1 = nn.Conv2d(1, 64, kernel_size=3, stride=1, padding=1)
+        self.bn1 = nn.BatchNorm2d(64)
 
-        # 卷积层2: 32 -> 64通道
-        self.conv2 = nn.Conv2d(32, 64, kernel_size=3, stride=1, padding=1)
-        self.bn2 = nn.BatchNorm2d(64)
+        # 卷积层2: 64 -> 128通道
+        self.conv2 = nn.Conv2d(64, 128, kernel_size=3, stride=1, padding=1)
+        self.bn2 = nn.BatchNorm2d(128)
 
-        # 卷积层3: 64 -> 128通道，进一步提取特征
-        self.conv3 = nn.Conv2d(64, 128, kernel_size=3, stride=1, padding=1)
-        self.bn3 = nn.BatchNorm2d(128)
+        # 残差块增强特征提取
+        self.res_block1 = ResidualBlock(128)
+        self.res_block2 = ResidualBlock(128)
+
+        # 卷积层3: 128 -> 256通道，进一步提取特征
+        self.conv3 = nn.Conv2d(128, 256, kernel_size=3, stride=1, padding=1)
+        self.bn3 = nn.BatchNorm2d(256)
 
         # 池化层: 2x2最大池化，减少特征图尺寸
         self.pool = nn.MaxPool2d(kernel_size=2, stride=2)
+
+        # 注意力机制
+        self.attention = nn.Sequential(
+            nn.AdaptiveAvgPool2d(1),
+            nn.Conv2d(256, 256 // 16, kernel_size=1),
+            nn.ReLU(),
+            nn.Conv2d(256 // 16, 256, kernel_size=1),
+            nn.Sigmoid()
+        )
 
         # 计算全连接层输入尺寸
         # 经过3次卷积（保持尺寸）和2次池化（尺寸减半）
@@ -58,19 +96,22 @@ class SnakeCNN(nn.Module):
         if input_height % 4 != 0 or input_width % 4 != 0:
             # 使用自适应池化来处理任意尺寸
             self.adaptive_pool = nn.AdaptiveAvgPool2d((pooled_height, pooled_width))
-            fc_input_size = 128 * pooled_height * pooled_width
+            fc_input_size = 256 * pooled_height * pooled_width  # 更新为256通道
         else:
             self.adaptive_pool = None
-            fc_input_size = 128 * pooled_height * pooled_width
+            fc_input_size = 256 * pooled_height * pooled_width
 
-        # 全连接层
-        self.fc1 = nn.Linear(fc_input_size, 512)
-        self.dropout1 = nn.Dropout(0.3)  # 防止过拟合
+        # 全连接层（更大的网络容量）
+        self.fc1 = nn.Linear(fc_input_size, 1024)
+        self.dropout1 = nn.Dropout(0.4)  # 增加dropout防止过拟合
 
-        self.fc2 = nn.Linear(512, 256)
-        self.dropout2 = nn.Dropout(0.3)
+        self.fc2 = nn.Linear(1024, 512)
+        self.dropout2 = nn.Dropout(0.4)
 
-        self.fc3 = nn.Linear(256, num_actions)
+        self.fc3 = nn.Linear(512, 256)
+        self.dropout3 = nn.Dropout(0.3)
+
+        self.fc4 = nn.Linear(256, num_actions)
 
         # 初始化权重
         self._initialize_weights()
@@ -91,7 +132,7 @@ class SnakeCNN(nn.Module):
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """
-        前向传播
+        前向传播 (优化版)
 
         Args:
             x: 输入张量，形状为 (batch_size, 1, height, width)
@@ -102,11 +143,19 @@ class SnakeCNN(nn.Module):
         # 卷积层1 + 批归一化 + ReLU + 池化
         x = self.pool(F.relu(self.bn1(self.conv1(x))))
 
-        # 卷积层2 + 批归一化 + ReLU + 池化
-        x = self.pool(F.relu(self.bn2(self.conv2(x))))
+        # 卷积层2 + 批归一化 + ReLU
+        x = F.relu(self.bn2(self.conv2(x)))
 
-        # 卷积层3 + 批归一化 + ReLU
-        x = F.relu(self.bn3(self.conv3(x)))
+        # 残差块增强特征提取
+        x = self.res_block1(x)
+        x = self.res_block2(x)
+
+        # 卷积层3 + 批归一化 + 池化
+        x = self.pool(F.relu(self.bn3(self.conv3(x))))
+
+        # 注意力机制
+        attention_weights = self.attention(x)
+        x = x * attention_weights
 
         # 自适应池化（如果需要）
         if self.adaptive_pool is not None:
@@ -115,15 +164,18 @@ class SnakeCNN(nn.Module):
         # 展平
         x = x.view(x.size(0), -1)
 
-        # 全连接层
+        # 全连接层（4层深度网络）
         x = F.relu(self.fc1(x))
         x = self.dropout1(x)
 
         x = F.relu(self.fc2(x))
         x = self.dropout2(x)
 
+        x = F.relu(self.fc3(x))
+        x = self.dropout3(x)
+
         # 输出层（不使用激活函数，因为是Q值）
-        x = self.fc3(x)
+        x = self.fc4(x)
         return x
 
 
@@ -230,7 +282,7 @@ class SnakeCNNDueling(nn.Module):
 
 
 def create_snake_cnn(input_height: int, input_width: int, num_actions: int = 3,
-                     use_dueling: bool = False) -> nn.Module:
+                     use_dueling: bool = False, use_enhanced: bool = True) -> nn.Module:
     """
     创建贪吃蛇CNN网络的工厂函数
 
@@ -239,6 +291,7 @@ def create_snake_cnn(input_height: int, input_width: int, num_actions: int = 3,
         input_width: 输入网格宽度
         num_actions: 动作数量
         use_dueling: 是否使用Dueling DQN架构
+        use_enhanced: 是否使用增强版网络架构（残差连接+注意力）
 
     Returns:
         CNN网络模型

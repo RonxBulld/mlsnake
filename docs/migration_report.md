@@ -10,12 +10,12 @@
 
 - 核心文件: 1
   - snake_core.py
-- AI代理文件: 5
+- AI代理文件: 4
   - ai_agent/advanced_training_manager.py
   - ai_agent/snake_env.py
-  - ai_agent/training_manager.py
   - ai_agent/reward_function.py
   - ai_agent/state_preprocessing.py
+  - ~~ai_agent/training_manager.py (已移除)~~
 - 测试文件: 15
 - 示例文件: 1
 
@@ -71,8 +71,8 @@
 - state.snake_head: 1 次
 - snake_head =: 2 次
 
-### ai_agent/training_manager.py
-- snake_head =: 4 次
+### ~~ai_agent/training_manager.py (已移除)~~
+- snake_head =: 4 次 (文件已删除)
 
 ### ai_agent/reward_function.py
 - snake_head =: 2 次

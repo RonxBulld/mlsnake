@@ -1,14 +1,14 @@
 """
 训练配置文件
 
-定义不同训练场景的配置参数
+定义训练配置参数
 """
 
 from typing import Dict, Any
 
 
-# 基础配置模板
-BASE_CONFIG = {
+# 训练配置
+TRAINING_CONFIG = {
     # 环境设置
     'env': {
         'width': 20,
@@ -44,10 +44,9 @@ BASE_CONFIG = {
         'use_double_dqn': True,
     },
 
-
     # 奖励函数
     'reward': {
-        'type': 'advanced',
+        'type': 'simplified',
         'config': {},
     },
 
@@ -71,177 +70,14 @@ BASE_CONFIG = {
 }
 
 
-# 快速训练配置（用于测试）
-QUICK_TRAIN_CONFIG = BASE_CONFIG.copy()
-QUICK_TRAIN_CONFIG.update({
-    'env': {
-        'width': 10,
-        'height': 10,
-        'max_steps': 200,
-    },
-    'training': {
-        'max_episodes': 500,
-        'max_steps_per_episode': 200,
-        'update_target_freq': 100,
-        'save_freq': 100,
-        'eval_freq': 50,
-        'eval_episodes': 5,
-        'resume_from': None,
-    },
-    'dqn': {
-        'memory_size': 5000,
-        'batch_size': 32,
-        'learning_rate': 5e-4,
-        'epsilon_decay': 0.99,
-    },
-})
-
-
-# 高性能训练配置
-HIGH_PERFORMANCE_CONFIG = BASE_CONFIG.copy()
-HIGH_PERFORMANCE_CONFIG.update({
-    'env': {
-        'width': 20,
-        'height': 20,
-        'max_steps': 2000,
-    },
-    'network': {
-        'use_dueling': True,
-    },
-    'training': {
-        'max_episodes': 50000,
-        'max_steps_per_episode': 2000,
-        'update_target_freq': 2000,
-        'save_freq': 1000,
-        'eval_freq': 200,
-        'eval_episodes': 50,
-        'resume_from': None,
-    },
-    'dqn': {
-        'memory_size': 100000,
-        'batch_size': 128,
-        'gamma': 0.995,
-        'learning_rate': 5e-5,
-        'epsilon_start': 0.7,
-        'epsilon_end': 0.02,
-        'epsilon_decay': 0.99,
-        'use_double_dqn': True,
-    },
-    'reward': {
-        'type': 'advanced',
-        'config': {
-            'base_food_reward': 25.0,
-            'length_bonus_scale': 3.0,
-            'distance_reward_scale': 0.5,
-            'death_penalty': -30.0,
-        },
-    },
-})
-
-
-# 实验配置集合
-EXPERIMENT_CONFIGS = {
-    'quick_train': QUICK_TRAIN_CONFIG,
-    'high_performance': HIGH_PERFORMANCE_CONFIG,
-
-    # 消融实验：不同奖励函数
-    'reward_basic': BASE_CONFIG.copy() | {'reward': {'type': 'basic', 'config': {}}},
-    'reward_distance': BASE_CONFIG.copy() | {'reward': {'type': 'distance', 'config': {}}},
-    'reward_advanced': BASE_CONFIG.copy() | {'reward': {'type': 'advanced', 'config': {}}},
-    'reward_aggressive': BASE_CONFIG.copy() | {'reward': {'type': 'aggressive', 'config': {}}},
-    'reward_progressive': BASE_CONFIG.copy() | {'reward': {'type': 'progressive', 'config': {}}},
-
-    # 消融实验：不同网络架构
-    'network_basic': BASE_CONFIG.copy() | {'network': {'use_dueling': False}},
-    'network_dueling': BASE_CONFIG.copy() | {'network': {'use_dueling': True}},
-
-    # 消融实验：不同预处理器
-    'preproc_basic': BASE_CONFIG.copy() | {'preprocessor': {'type': 'basic'}},
-    'preproc_distance': BASE_CONFIG.copy() | {'preprocessor': {'type': 'distance'}},
-
-    # 消融实验：不同游戏尺寸
-    'size_small': BASE_CONFIG.copy() | {
-        'env': {'width': 10, 'height': 10, 'max_steps': 500}
-    },
-    'size_medium': BASE_CONFIG.copy() | {
-        'env': {'width': 15, 'height': 15, 'max_steps': 1000}
-    },
-    'size_large': BASE_CONFIG.copy() | {
-        'env': {'width': 30, 'height': 30, 'max_steps': 3000}
-    },
-
-    # 算法对比实验
-
-
-    # 调试配置
-    'debug': {
-        'env': {'width': 8, 'height': 8, 'max_steps': 50},
-        'training': {
-            'max_episodes': 10,
-            'max_steps_per_episode': 50,
-            'save_freq': 5,
-            'eval_freq': 5,
-            'eval_episodes': 2,
-            'resume_from': None,
-        },
-        'dqn': {
-            'memory_size': 100,
-            'batch_size': 8,
-            'learning_rate': 1e-3,
-            'epsilon_decay': 0.95,
-        },
-        'network': {'use_dueling': False},
-        'reward': {'type': 'basic', 'config': {}},
-        'preprocessor': {'type': 'basic'},
-        'dirs': {'save_dir': './debug_checkpoints', 'log_dir': './debug_logs'},
-        'device': 'cpu',
-        'algorithm': 'dqn',
-    }
-}
-
-
-def get_config(config_name: str = 'quick_train') -> Dict[str, Any]:
+def get_config() -> Dict[str, Any]:
     """
-    获取指定名称的配置
-
-    Args:
-        config_name: 配置名称
+    获取训练配置
 
     Returns:
         配置字典
-
-    Raises:
-        ValueError: 如果配置名称不存在
     """
-    if config_name not in EXPERIMENT_CONFIGS:
-        available_configs = list(EXPERIMENT_CONFIGS.keys())
-        raise ValueError(f"未知配置 '{config_name}'，可用配置: {available_configs}")
-
-    return EXPERIMENT_CONFIGS[config_name].copy()
-
-
-def create_custom_config(**kwargs) -> Dict[str, Any]:
-    """
-    创建自定义配置
-
-    Args:
-        **kwargs: 配置参数
-
-    Returns:
-        自定义配置字典
-    """
-    config = BASE_CONFIG.copy()
-
-    # 递归更新配置
-    def update_dict_recursive(base: Dict[str, Any], updates: Dict[str, Any]):
-        for key, value in updates.items():
-            if isinstance(value, dict) and key in base:
-                update_dict_recursive(base[key], value)
-            else:
-                base[key] = value
-
-    update_dict_recursive(config, kwargs)
-    return config
+    return TRAINING_CONFIG.copy()
 
 
 def save_config(config: Dict[str, Any], filepath: str):
@@ -261,6 +97,7 @@ def save_config(config: Dict[str, Any], filepath: str):
         json.dump(config, f, indent=2, ensure_ascii=False)
 
     print(f"配置已保存到: {filepath}")
+
 
 def load_config(filepath: str) -> Dict[str, Any]:
     """
@@ -306,20 +143,7 @@ def print_config(config: Dict[str, Any], title: str = "训练配置"):
 # 测试代码
 if __name__ == "__main__":
     # 测试配置加载
-    config = get_config('quick_train')
-    print_config(config, "快速训练配置")
-
-    print("\n" + "="*50)
-    print("可用配置列表:")
-    for name in EXPERIMENT_CONFIGS.keys():
-        print(f"  - {name}")
-
-    # 测试自定义配置
-    custom_config = create_custom_config(
-        env={'width': 12, 'height': 12},
-        training={'max_episodes': 1000},
-        reward={'type': 'basic'}
-    )
-    print_config(custom_config, "自定义配置")
+    config = get_config()
+    print_config(config, "训练配置")
 
     print("\n✅ 配置系统测试通过!")
