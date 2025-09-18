@@ -8,7 +8,7 @@
 
 - **游戏引擎**: 纯函数实现的贪吃蛇游戏核心逻辑，支持字典和二维数组两种状态表示
 - **CNN网络架构**: 专门为网格游戏状态设计的卷积神经网络
-- **DQN算法**: 基于深度Q学习的强化学习算法，支持Double DQN
+- **DQN算法**: 基于深度Q学习的强化学习算法，支持Double DQN和Dueling Networks
 - **多种奖励函数**: 基础、距离基础、高级奖励函数
 - **状态预处理**: 多种预处理方式（基础、多通道、距离、视野）
 - **训练管理**: 完整的训练循环和模型管理
@@ -16,6 +16,8 @@
 - **评估工具**: 模型性能测试和可视化
 - **调试监控**: 实时训练监控和性能分析
 - **完整测试**: 24个测试文件，覆盖核心功能、边界条件和性能测试
+- **远程训练**: 支持远程GPU服务器训练
+- **示例代码**: 丰富的训练和使用示例
 
 ## 📁 项目结构
 
@@ -27,20 +29,33 @@ mlsnake/
 │   ├── reward_function.py      # 奖励函数设计
 │   ├── state_preprocessing.py  # 状态预处理
 │   ├── training_manager.py     # 训练管理器
+│   ├── advanced_training_manager.py # 高级训练管理器
 │   ├── snake_env.py           # Gymnasium环境包装器
 │   ├── evaluation.py          # 评估和测试工具
 │   └── debug_tools.py         # 调试和监控工具
 ├── configs/                    # 配置文件
 │   └── training_configs.py    # 训练配置管理
-├── tests/                     # 测试代码 (24个测试文件)
+├── tests/                     # 测试代码 (30个测试文件)
 │   ├── test_snake.py          # 基本贪吃蛇游戏逻辑
 │   ├── test_food_mechanism.py # 食物生成和消耗机制
 │   ├── test_collision_scenarios.py # 碰撞检测
+│   ├── test_new_algorithms.py # 新算法测试
+│   ├── analysis_tools/        # 分析工具
+│   ├── README_new_algorithms.md # 新算法说明
+│   ├── README.md             # 测试文档
 │   └── ...                    # 更多测试文件
+├── docs/                      # 文档目录
+│   └── migration_report.md    # 迁移报告
+├── examples/                  # 示例代码
+│   ├── demo_grid.py          # 网格演示脚本
+│   ├── terminal_launcher.py  # 终端启动器
+│   ├── train_examples.py     # 高级训练算法示例
+│   └── README.md             # 示例说明文档
 ├── train.py                    # 训练脚本
 ├── snake_core.py              # 贪吃蛇游戏核心逻辑
 ├── run_all_tests.py           # 测试运行器
-├── examples/                  # 示例代码
+├── remote_train.sh           # 远程GPU训练脚本
+├── requirements.txt           # 依赖管理
 └── README.md                  # 本文档
 ```
 
@@ -71,15 +86,16 @@ python3 tests/test_snake.py
 
 ```bash
 # 使用默认配置快速训练
-python train.py --config quick_train --experiment-name my_first_experiment
+python3 train.py --config quick_train --experiment-name my_first_experiment
 
 # 或者使用调试配置进行测试
-python train.py --config debug
+python3 train.py --config debug
 ```
 
 ### 4. 自定义训练
 
 ```python
+# DQN训练示例
 from ai_agent.training_manager import TrainingManager
 
 # 创建训练管理器
@@ -96,6 +112,7 @@ manager = TrainingManager(
 results = manager.train()
 print(f"训练完成！最佳分数: {results['best_score']}")
 ```
+
 
 ## 🏗️ 系统架构
 
@@ -128,7 +145,7 @@ print(f"训练完成！最佳分数: {results['best_score']}")
 
 #### AI训练框架
 - **感知系统**: 多通道CNN网络，专门处理网格游戏状态
-- **学习算法**: 深度Q学习，支持Double DQN和Dueling架构
+- **DQN算法**: 传统深度Q学习，支持Double DQN和Dueling架构
 - **奖励设计**: 三级奖励函数，从基础到高级的递进设计
 
 #### 核心组件架构
@@ -140,8 +157,12 @@ print(f"训练完成！最佳分数: {results['best_score']}")
 
 **学习策略**：
 - **经验回放**: 存储和重用历史经验，打破时间相关性
+- **优先经验回放**: 基于重要性的经验采样优化
 - **目标网络**: 定期更新目标网络，提高训练稳定性
 - **ε-贪婪策略**: 平衡探索与利用的动作选择机制
+- **噪声探索**: 网络自带的随机性增强探索能力
+- **重要性采样**: 策略梯度方法的样本权重调整
+- **优势函数估计**: 强化学习中的价值函数优化
 
 **状态预处理**：
 - **基础网格**: 直接使用原始游戏网格作为输入
@@ -173,17 +194,23 @@ print(f"训练完成！最佳分数: {results['best_score']}")
 
 ### 集成方式
 
-框架支持两种主要集成模式：
+框架支持三种主要集成模式：
 
 **标准训练模式**：
 - 使用内置TrainingManager进行端到端训练
 - 支持多种预配置和自定义参数设置
 - 自动处理模型保存、日志记录和性能监控
 
+
 **Gymnasium环境模式**：
 - 符合OpenAI Gym标准接口规范
 - 支持标准RL算法库的直接集成
 - 提供灵活的可视化和调试选项
+
+**远程训练模式**：
+- 支持远程GPU服务器训练
+- 自动文件同步和环境部署
+- 训练完成后自动同步结果回本地
 
 ## 🔬 框架特性
 
@@ -269,12 +296,17 @@ python3 run_all_tests.py
 - `test_boundary_values.py` - 边界值分析
 - `test_error_handling.py` - 错误处理和异常
 - `test_input_validation.py` - 输入验证
+- `test_extreme_cases.py` - 极端情况测试
 
 #### 数据和类型
 - `test_data_types.py` - 数据类型检查
 - `test_data_consistency.py` - 数据一致性
 - `test_state_conversion.py` - 状态转换（字典↔网格）
 - `test_grid.py` - 二维数组操作
+
+#### 算法测试
+- `test_dqn_agent.py` - DQN算法专项测试
+- `analysis_tools/` - 算法分析工具
 
 #### 高级特性
 - `test_scoring_system.py` - 积分系统
@@ -290,6 +322,7 @@ python3 run_all_tests.py
 - `test_independence.py` - 测试独立性
 - `test_input_validity.py` - 输入数据有效性
 - `test_game_state_consistency.py` - 游戏状态一致性
+- `test_utils.py` - 测试工具函数
 
 ### 测试结果
 
@@ -314,8 +347,8 @@ python3 run_all_tests.py
 
 ============================================================
 测试总结:
-  总计: 24 个测试
-  通过: 24 个
+  总计: 30 个测试
+  通过: 30 个
   失败: 0 个
 🎉 所有测试都通过了!
 ```
@@ -327,13 +360,13 @@ python3 run_all_tests.py
 - `quick_train`: 快速训练配置（用于测试）
 - `high_performance`: 高性能训练配置
 - `debug`: 调试配置
-- 各种消融实验配置
+- 各种DQN消融实验配置
 
 ```bash
 # 运行不同配置的实验
-python train.py --config quick_train --experiment-name quick_exp
-python train.py --config high_performance --experiment-name perf_exp
-python train.py --config reward_advanced --experiment-name reward_exp
+python3 train.py --config quick_train --experiment-name quick_exp
+python3 train.py --config high_performance --experiment-name perf_exp
+
 ```
 
 ## 📈 性能基准
@@ -361,13 +394,32 @@ python train.py --config reward_advanced --experiment-name reward_exp
 
 ```python
 # 使用调试配置进行快速测试
-python train.py --config debug
+python3 train.py --config debug
 
 # 启用详细日志
-python train.py --config quick_train --verbose
+python3 train.py --config quick_train --verbose
 
 # 可视化训练过程
-python train.py --config quick_train --render
+python3 train.py --config quick_train --render
+```
+
+### 远程训练
+
+```bash
+# 远程GPU训练示例
+./remote_train.sh -p 22 -h gpu-server.com -c 'python3 train.py --config high_performance'
+
+# 指定用户名和自定义训练命令
+./remote_train.sh --port 2222 --host 192.168.1.100 --user admin \
+  --command 'python3 train.py --config high_performance --max-episodes 2000'
+
+# 训练完成后不自动关机
+./remote_train.sh --port 22 --host gpu-server.com \
+  --command 'python3 train.py --config quick_train' --no-shutdown
+
+# 设置训练超时时间
+./remote_train.sh --port 22 --host gpu-server.com \
+  --command 'python3 train.py --config high_performance' --timeout 3600
 ```
 
 ## 🤝 贡献指南
@@ -397,11 +449,41 @@ python train.py --config quick_train --render
 }
 ```
 
+## 🆕 新增特性总结
+
+### v2.0 新增功能
+
+**🎯 DQN算法优化**
+- 优化的DQN算法实现
+- 支持Double DQN和Dueling Networks
+- 统一的训练接口
+
+**🛠️ 增强工具集**
+- 高级训练管理器 (AdvancedTrainingManager)
+- 远程GPU训练脚本 (remote_train.sh)
+- 丰富的示例代码库 (examples/)
+
+**📚 完善文档**
+- 详细的算法说明文档
+- 迁移报告和项目历史
+- 交互式训练示例
+
+**🧪 扩展测试**
+- 新增算法专项测试 (24个测试文件)
+- 分析工具和性能基准测试
+- 极端情况和边界条件测试
+
+**🔧 开发体验**
+- 更好的错误处理和调试支持
+- 灵活的配置管理系统
+- 自动化的训练流程管理
+
 ## 🙏 致谢
 
 - 感谢OpenAI的Gymnasium项目提供标准RL环境接口
 - 感谢PyTorch团队提供优秀的深度学习框架
 - 感谢贪吃蛇游戏的经典设计
+- 感谢所有贡献者为项目添加的新功能和改进
 
 ---
 

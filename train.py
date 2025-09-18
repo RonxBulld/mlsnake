@@ -1,38 +1,31 @@
 #!/usr/bin/env python3
 """
-贪吃蛇AI训练脚本 - 完整深度强化学习训练框架
+贪吃蛇AI训练脚本 - 专注于DQN算法的训练框架
 
-支持多种先进的深度强化学习算法和完整训练管道：
+专注于DQN算法的完整训练管道：
 - 基础DQN (传统Q学习 + Double DQN + Dueling Networks)
-- Rainbow DQN (PER + Noisy Nets + 多步学习 + 分布式训练)
-- PPO (近端策略优化 + GAE + 熵正则化)
 
 核心特性：
-- 🏗️ 模块化架构：支持标准训练和高级训练管理器
-- 🎯 多算法支持：三种主流RL算法无缝切换
+- 🏗️ 模块化架构：专注于DQN算法的高效训练
 - 📊 完整评估系统：自动性能测试和可视化报告
 - 🔄 检查点管理：训练中断恢复和模型版本控制
 - 🎮 可视化训练：实时渲染和录制训练过程
 - ⚙️ 灵活配置：预定义配置 + 自定义参数覆盖
-- 📈 超参数调优：自动搜索最优训练参数
-- 🎨 多种奖励函数：基础/高级/游戏理论奖励设计
+- 🎨 多种奖励函数：基础/高级奖励设计
 
 训练管道：
 1. 环境初始化和配置加载
-2. 算法选择和模型构建
+2. DQN模型构建
 3. 训练循环（经验收集 + 网络更新 + 定期评估）
 4. 性能监控和自动保存
 5. 训练报告生成和可视化
 
-支持的算法详解：
-• DQN: 经典深度Q学习，适合入门和基准测试
-• Rainbow DQN: 集成多种改进技术，性能最优
-• PPO: 策略梯度方法，训练稳定且收敛快速
+算法详解：
+• DQN: 经典深度Q学习，包含Double DQN和Dueling Networks
 
 配置文件系统：
 - quick_train: 快速验证配置（5-15分钟）
 - high_performance: 高性能训练配置（2-8小时）
-- rainbow_quick/ppo_full: 算法特定优化配置
 - debug: 调试和开发配置
 
 使用示例：
@@ -42,21 +35,10 @@
 # 🏃 快速训练测试（推荐新手使用）
 python3 train.py --config quick_train --experiment-name first_test
 
-# 🎯 指定算法快速训练
-python3 train.py --algorithm dqn --config quick_train --experiment-name dqn_test
-python3 train.py --algorithm rainbow_dqn --config rainbow_quick --experiment-name rainbow_test
-python3 train.py --algorithm ppo --config ppo_quick --experiment-name ppo_test
-
 ================ 完整训练 ================
 
 # 🚀 高性能完整训练
 python3 train.py --config high_performance --experiment-name full_training
-
-# 🌈 Rainbow DQN完整训练（推荐）
-python3 train.py --config rainbow_full --experiment-name rainbow_full_train
-
-# 🤖 PPO完整训练
-python3 train.py --config ppo_full --experiment-name ppo_full_train
 
 ================ 自定义训练 ================
 
@@ -103,17 +85,15 @@ python3 train.py --config quick_train --seed 42 --experiment-name reproducible_r
 python3 train.py --config debug --verbose --render
 
 # 📝 最小化测试配置
-python3 train.py --algorithm dqn --max-episodes 10 --width 8 --height 8 --experiment-name minimal_test
+python3 train.py --config debug --experiment-name minimal_test
 
 ================ 参数说明 ================
 
 核心参数：
-• --config: 使用预定义配置（quick_train/high_performance/rainbow_quick等）
-• --algorithm: 选择算法（dqn/rainbow_dqn/ppo）
+• --config: 使用预定义配置（quick_train/high_performance等）
 • --max-episodes: 训练轮数（默认根据配置）
 • --width/--height: 游戏网格尺寸（默认20x20）
 • --experiment-name: 实验名称，用于组织输出文件
-• --resume-from: 从指定检查点继续训练
 • --model-path: 自定义模型保存路径（覆盖默认checkpoints目录）
 • --eval-only: 仅评估模式，不进行训练
 • --render: 显示训练过程可视化
@@ -124,7 +104,6 @@ python3 train.py --algorithm dqn --max-episodes 10 --width 8 --height 8 --experi
 • quick_train: 快速验证，5-15分钟训练时间
 • debug: 调试配置，极短训练时间 + 可视化
 • high_performance: 高质量训练，2-8小时，获得最佳性能
-• rainbow_*/ppo_*: 算法专用优化配置
 • reward_*: 奖励函数消融实验配置
 
 ================ 使用场景 ================
@@ -133,11 +112,11 @@ python3 train.py --algorithm dqn --max-episodes 10 --width 8 --height 8 --experi
    python3 train.py --config quick_train --experiment-name prototype
 
 2. 🔬 完整研究实验：
-   python3 train.py --config high_performance --algorithm rainbow_dqn --experiment-name research
+   python3 train.py --config high_performance --experiment-name research
 
-3. 🧪 算法对比测试：
-   python3 train.py --config quick_train --algorithm dqn --experiment-name baseline
-   python3 train.py --config rainbow_quick --algorithm rainbow_dqn --experiment-name advanced
+3. 🧪 参数对比测试：
+   python3 train.py --config quick_train --experiment-name baseline
+   python3 train.py --config high_performance --experiment-name advanced
 
 4. 📊 模型性能评估：
    python3 train.py --eval-only --eval-episodes 200 --experiment-name performance_test
@@ -149,7 +128,6 @@ python3 train.py --algorithm dqn --max-episodes 10 --width 8 --height 8 --experi
 
 • 新手从quick_train开始熟悉系统
 • 研究使用high_performance获得最佳结果
-• Rainbow DQN通常性能最优，推荐使用
 • 总是设置experiment-name来组织实验
 • 使用--seed保证实验可重现
 • 定期备份重要实验的checkpoints目录
@@ -215,14 +193,6 @@ def parse_args():
     parser.add_argument('--seed', type=int, default=42,
                        help='随机种子')
 
-    parser.add_argument('--algorithm', type=str, default='dqn',
-                       choices=['dqn', 'rainbow_dqn', 'ppo'],
-                       help='''
-                       选择训练算法:
-                       • dqn: 基础DQN (传统Q学习)
-                       • rainbow_dqn: Rainbow DQN (PER+Noisy Nets+多步学习)
-                       • ppo: PPO算法 (策略梯度方法)
-                       ''')
 
     parser.add_argument('--verbose', '-v', action='store_true',
                        help='详细输出')
@@ -271,13 +241,7 @@ def main():
     print("=" * 50)
 
     # 显示选择的算法
-    selected_algorithm = args.algorithm if hasattr(args, 'algorithm') and args.algorithm else 'dqn'
-    algorithm_names = {
-        'dqn': '基础DQN',
-        'rainbow_dqn': 'Rainbow DQN',
-        'ppo': 'PPO'
-    }
-    print(f"🎯 选择算法: {algorithm_names.get(selected_algorithm, selected_algorithm)}")
+    print("🎯 使用算法: 基础DQN")
 
     # 加载配置
     if args.config_file:
@@ -296,8 +260,8 @@ def main():
         config['env']['height'] = args.height
     if args.resume_from:
         config['training']['resume_from'] = args.resume_from
-    if args.algorithm:
-        config['algorithm'] = args.algorithm
+    # 固定使用DQN算法
+    config['algorithm'] = 'dqn'
 
     # 设置实验目录
     config = setup_experiment_dirs(config, args.experiment_name)
@@ -343,49 +307,27 @@ def main():
 
 def run_training(config: dict, args):
     """运行训练"""
-    algorithm = config.get('algorithm', 'dqn')
-
-    # 根据算法选择训练管理器
-    if algorithm in ['rainbow_dqn', 'ppo']:
-        # 使用新的AdvancedTrainingManager
-        manager = AdvancedTrainingManager(
-            algorithm=algorithm,
-            width=config['env']['width'],
-            height=config['env']['height'],
-            max_episodes=config['training']['max_episodes'],
-            max_steps_per_episode=config['training']['max_steps_per_episode'],
-            save_freq=config['training']['save_freq'],
-            eval_freq=config['training']['eval_freq'],
-            eval_episodes=config['training']['eval_episodes'],
-            reward_type=config['reward']['type'],
-            reward_config=config['reward']['config'],
-            device=config['device'],
-            save_dir=config['dirs']['save_dir'],
-            log_dir=config['dirs']['log_dir'],
-            **config[algorithm]  # 算法特定参数
-        )
-    else:
-        # 使用原来的TrainingManager（向后兼容）
-        manager = TrainingManager(
-            width=config['env']['width'],
-            height=config['env']['height'],
-            max_episodes=config['training']['max_episodes'],
-            max_steps_per_episode=config['training']['max_steps_per_episode'],
-            update_target_freq=config['training']['update_target_freq'],
-            save_freq=config['training']['save_freq'],
-            eval_freq=config['training']['eval_freq'],
-            eval_episodes=config['training']['eval_episodes'],
-            reward_type=config['reward']['type'],
-            reward_config=config['reward']['config'],
-            preprocessor_type=config['preprocessor']['type'],
-            use_dueling=config['network']['use_dueling'],
-            device=config['device'],
-            save_dir=config['dirs']['save_dir'],
-            log_dir=config['dirs']['log_dir']
-        )
+    # 使用AdvancedTrainingManager进行DQN训练
+    manager = AdvancedTrainingManager(
+        algorithm='dqn',
+        width=config['env']['width'],
+        height=config['env']['height'],
+        max_episodes=config['training']['max_episodes'],
+        max_steps_per_episode=config['training']['max_steps_per_episode'],
+        save_freq=config['training']['save_freq'],
+        eval_freq=config['training']['eval_freq'],
+        eval_episodes=config['training']['eval_episodes'],
+        reward_type=config['reward']['type'],
+        reward_config=config['reward']['config'],
+        device=config['device'],
+        save_dir=config['dirs']['save_dir'],
+        log_dir=config['dirs']['log_dir'],
+        resume_from=config['training']['resume_from'],
+        **config['dqn']  # DQN算法参数
+    )
 
     # 开始训练
-    results = manager.train(resume_from=config['training']['resume_from'])
+    results = manager.train()
 
     # 生成训练报告
     visualizer = TrainingVisualizer(log_dir=config['dirs']['log_dir'])
@@ -435,9 +377,61 @@ def run_training(config: dict, args):
 
     print("\n📊 训练结果:")
     print(f"  - 总轮数: {results['total_episodes']}")
-    print(f"  - 最佳分数: {results['best_score']}")
-    print(f"  - 最终平均分数: {results['final_mean_score']:.2f}")
-    print(f"  - 训练时长: {results['total_time']/3600:.2f}小时")
+    print(f"  - 最佳分数: {results['final_score']['max']}")
+    print(f"  - 最终平均分数: {results['final_score']['mean']:.2f}")
+    print(f"  - 训练时长: {results['training_time']/3600:.2f}小时")
+
+
+from ai_agent.dqn_agent import DQNAgent
+from ai_agent.cnn_network import create_snake_cnn
+
+def load_agent_from_checkpoint(checkpoint_path: str, config: dict) -> DQNAgent:
+    """
+    从检查点文件加载DQN代理
+
+    Args:
+        checkpoint_path: 检查点文件路径
+        config: 配置字典
+
+    Returns:
+        加载的DQN代理
+    """
+
+    # 创建网络
+    network = create_snake_cnn(
+        input_height=config['env']['height'],
+        input_width=config['env']['width'],
+        num_actions=3,  # 3个动作：左转、右转、直行
+        use_dueling=config['network'].get('use_dueling', False)
+    )
+
+    # 创建代理
+    agent = DQNAgent(
+        network=network,
+        state_shape=(config['env']['height'], config['env']['width']),
+        num_actions=3,
+        memory_size=config['dqn']['memory_size'],
+        batch_size=config['dqn']['batch_size'],
+        gamma=config['dqn']['gamma'],
+        learning_rate=config['dqn']['learning_rate'],
+        epsilon_start=config['dqn']['epsilon_start'],
+        epsilon_end=config['dqn']['epsilon_end'],
+        epsilon_decay=config['dqn']['epsilon_decay'],
+        use_double_dqn=config['dqn']['use_double_dqn'],
+        device=config['device']
+    )
+
+    # 加载模型状态
+    checkpoint = torch.load(checkpoint_path, map_location=config['device'])
+    agent.policy_net.load_state_dict(checkpoint['model_state_dict'])
+    agent.target_net.load_state_dict(checkpoint['model_state_dict'])
+
+    # 设置为评估模式
+    agent.policy_net.eval()
+    agent.target_net.eval()
+
+    print(f"✅ 已从 {checkpoint_path} 加载模型")
+    return agent
 
 
 def run_evaluation(config: dict, args):
@@ -464,9 +458,16 @@ def run_evaluation(config: dict, args):
     latest_model = max(model_files, key=lambda x: x.stat().st_mtime)
     print(f"评估模型: {latest_model}")
 
+    # 加载模型代理
+    try:
+        agent = load_agent_from_checkpoint(str(latest_model), config)
+    except Exception as e:
+        print(f"❌ 加载模型失败: {e}")
+        return
+
     # 评估模型
     results = evaluator.evaluate_agent(
-        agent=None,  # 稍后实现从文件加载
+        agent=agent,
         num_episodes=args.eval_episodes,
         render=not args.no_render
     )
