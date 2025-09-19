@@ -252,7 +252,8 @@ class AdvancedTrainingManager:
             'epsilon_start': kwargs.get('epsilon_start', 1.0),
             'epsilon_end': kwargs.get('epsilon_end', 0.02),        # 更高的最终探索率
             'epsilon_decay': kwargs.get('epsilon_decay', 0.999),   # 更慢的探索衰减
-            'target_update_freq': kwargs.get('target_update_freq', 2000),  # 更频繁的目标网络更新
+            'target_update_freq': kwargs.get('target_update_freq', 1000),  # 更频繁的目标网络更新
+            'update_target_per_episode': kwargs.get('update_target_per_episode', False),  # 每局更新目标网络
             'use_double_dqn': kwargs.get('use_double_dqn', True),
         }
 
@@ -505,6 +506,14 @@ class AdvancedTrainingManager:
             loss = self.agent.train_step()
             if loss:
                 episode_stats['loss'] = loss
+
+        # 更新agent的episode计数
+        if hasattr(self.agent, 'episodes'):
+            self.agent.episodes += 1
+
+            # 每局更新策略：在每局结束时更新
+            if getattr(self.agent, 'update_target_per_episode', False):
+                self.agent.update_target_network(force_update=True)
 
         self.total_steps += episode_stats['steps']
 

@@ -50,6 +50,7 @@ class DQNAgent:
         epsilon_end: float = 0.01,
         epsilon_decay: float = 0.995,
         target_update_freq: int = 1000,
+        update_target_per_episode: bool = False,  # 每一局都更新目标网络
         use_double_dqn: bool = True,
         device: str = 'auto'
     ):
@@ -67,7 +68,8 @@ class DQNAgent:
             epsilon_start: 初始ε值
             epsilon_end: 最终ε值
             epsilon_decay: ε衰减率
-            target_update_freq: 目标网络更新频率
+            target_update_freq: 目标网络更新频率（当update_target_per_episode=False时使用）
+            update_target_per_episode: 是否每一局都更新目标网络
             use_double_dqn: 是否使用双重DQN
             device: 计算设备 ('auto', 'cpu', 'cuda')
         """
@@ -79,6 +81,7 @@ class DQNAgent:
         self.epsilon_end = epsilon_end
         self.epsilon_decay = epsilon_decay
         self.target_update_freq = target_update_freq
+        self.update_target_per_episode = update_target_per_episode
         self.use_double_dqn = use_double_dqn
 
         # 设备设置
@@ -264,15 +267,21 @@ class DQNAgent:
         # 更新学习率
         self.scheduler.step()
 
-        # 更新目标网络
+        # 更新目标网络（步数策略）
+        if not self.update_target_per_episode and (self.steps + 1) % self.target_update_freq == 0:
+            self.update_target_network()
+
         self.steps += 1
-        if self.steps % self.target_update_freq == 0:
-            self.target_net.load_state_dict(self.policy_net.state_dict())
 
         # 更新ε
         self.epsilon = max(self.epsilon_end, self.epsilon * self.epsilon_decay)
 
         return loss.item()
+
+    def update_target_network(self, force_update: bool = False):
+        """更新目标网络"""
+        self.target_net.load_state_dict(self.policy_net.state_dict())
+        #print(f"🎯 目标网络已更新 (步数: {self.steps}, 局数: {self.episodes})")
 
     def update_epsilon(self):
         """更新探索率ε值

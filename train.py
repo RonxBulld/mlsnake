@@ -192,6 +192,12 @@ def parse_args():
     parser.add_argument('--verbose', '-v', action='store_true',
                        help='详细输出')
 
+    # 目标网络更新策略参数
+    parser.add_argument('--update-target-per-episode', action='store_true',
+                       help='启用每局更新目标网络策略')
+    parser.add_argument('--target-update-freq', type=int, default=1000,
+                       help='目标网络更新频率（步数，默认1000）')
+
     return parser.parse_args()
 
 
@@ -263,6 +269,14 @@ def main():
         config['env']['width'] = args.width
     if args.height:
         config['env']['height'] = args.height
+
+    # 覆盖目标网络更新参数
+    if args.update_target_per_episode:
+        config['dqn']['update_target_per_episode'] = True
+        print("🎯 已启用每局更新目标网络策略")
+    if hasattr(args, 'target_update_freq'):
+        config['dqn']['target_update_freq'] = args.target_update_freq
+
     # 固定使用DQN算法
     config['algorithm'] = 'dqn'
 
