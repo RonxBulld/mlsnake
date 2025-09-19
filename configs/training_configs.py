@@ -50,7 +50,7 @@ TRAINING_CONFIG = {
 
     # 状态预处理
     'preprocessor': {
-        'type': 'basic',
+        'type': 'basic',  # 可选: 'basic', 'distance', 'vision'
     },
 
     # 目录设置
@@ -65,6 +65,8 @@ TRAINING_CONFIG = {
     # 算法选择
     'algorithm': 'dqn',  # 目前只支持DQN算法
 }
+
+
 
 
 def get_config() -> Dict[str, Any]:

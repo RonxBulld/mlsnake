@@ -54,14 +54,18 @@ class StatePreprocessor:
 
 class BasicGridPreprocessor(StatePreprocessor):
     """
-    基础网格预处理器
+    基础网格预处理器（包含方向信息）
 
-    将游戏状态转换为三通道网格格式，每个通道专门表示一种游戏元素：
+    将游戏状态转换为八通道网格格式，每个通道专门表示一种游戏元素：
     - 通道0: 蛇身（1.0表示蛇身，0.0表示其他）
     - 通道1: 蛇头（1.0表示蛇头，0.0表示其他）
     - 通道2: 食物（1.0表示食物，0.0表示其他）
+    - 通道3: 方向-上（1.0表示朝上，0.0表示其他）
+    - 通道4: 方向-右（1.0表示朝右，0.0表示其他）
+    - 通道5: 方向-下（1.0表示朝下，0.0表示其他）
+    - 通道6: 方向-左（1.0表示朝左，0.0表示其他）
 
-    输出形状: (3, height, width)
+    输出形状: (8, height, width)
     输出范围: [0.0, 1.0]
     """
 
@@ -70,23 +74,25 @@ class BasicGridPreprocessor(StatePreprocessor):
 
     def preprocess(self, state: Dict[str, Any]) -> torch.Tensor:
         """
-        转换为三通道网格格式
+        转换为八通道网格格式（包含方向信息）
 
         Args:
             state: 游戏状态字典，包含：
                 - 'snake_body': 蛇身坐标列表
                 - 'snake_head': 蛇头坐标
                 - 'food': 食物坐标
+                - 'direction': 蛇头朝向 ('up', 'down', 'left', 'right')
 
         Returns:
-            三通道网格张量，形状 (3, height, width)
+            八通道网格张量，形状 (8, height, width)
             通道说明:
             通道0: 蛇身（1.0表示蛇身位置，0.0表示其他）
             通道1: 蛇头（1.0表示蛇头位置，0.0表示其他）
             通道2: 食物（1.0表示食物位置，0.0表示其他）
+            通道3-6: 方向信息（对应上、右、下、左）
         """
-        # 创建三通道网格
-        channels = np.zeros((3, self.height, self.width), dtype=np.float32)
+        # 创建八通道网格
+        channels = np.zeros((8, self.height, self.width), dtype=np.float32)
 
         # 通用Point转换函数
         def convert_point(p):
@@ -100,6 +106,7 @@ class BasicGridPreprocessor(StatePreprocessor):
         snake_body = state.get('snake_body', [])
         snake_head = state.get('snake_head')
         food = state.get('food')
+        direction = state.get('direction', 'right')
 
         # 转换所有Point对象为元组
         snake_body = [convert_point(p) for p in snake_body]
@@ -123,10 +130,24 @@ class BasicGridPreprocessor(StatePreprocessor):
             if 0 <= x < self.width and 0 <= y < self.height:
                 channels[2, y, x] = 1.0  # 食物
 
+        # 通道3-6: 编码蛇头方向（4个独立通道）
+        if snake_head:
+            x, y = snake_head
+            if 0 <= x < self.width and 0 <= y < self.height:
+                # 方向编码：每个方向使用独立的通道
+                if direction == 'up':
+                    channels[3, y, x] = 1.0  # 朝上
+                elif direction == 'right':
+                    channels[4, y, x] = 1.0  # 朝右
+                elif direction == 'down':
+                    channels[5, y, x] = 1.0  # 朝下
+                elif direction == 'left':
+                    channels[6, y, x] = 1.0  # 朝左
+
         return torch.FloatTensor(channels)
 
     def get_output_shape(self) -> Tuple[int, ...]:
-        return (3, self.height, self.width)
+        return (8, self.height, self.width)
 
 
 class DistanceBasedPreprocessor(StatePreprocessor):
@@ -448,3 +469,42 @@ if __name__ == "__main__":
             print("✅ 输出正常")
 
     print("\n✅ 所有预处理器测试通过!")
+
+    # 演示方向编码
+    print("\n🎯 方向编码演示 (8通道格式)")
+    print("=" * 50)
+
+    # 创建基础状态
+    base_state = {
+        'snake_body': [(5, 5), (5, 4), (5, 3)],
+        'snake_head': (5, 6),
+        'food': (8, 8),
+        'width': 10,
+        'height': 10
+    }
+
+    # 测试不同方向
+    directions = ['up', 'down', 'left', 'right']
+    direction_names = ['上', '右', '下', '左']
+
+    for direction in directions:
+        print(f"\n📍 蛇头朝向: {direction.upper()}")
+        test_state = base_state.copy()
+        test_state['direction'] = direction
+
+        preprocessor = create_preprocessor('basic', 10, 10)
+        output = preprocessor.preprocess(test_state)
+
+        # 显示方向编码值
+        head_y, head_x = 6, 5
+        direction_values = [output[i, head_y, head_x].item() for i in range(3, 7)]
+        print(f"  方向通道值: {direction_values}")
+
+        # 显示哪个方向被激活
+        active_direction_idx = direction_values.index(1.0) if 1.0 in direction_values else -1
+        if active_direction_idx >= 0:
+            print(f"  激活方向: {direction_names[active_direction_idx]} (通道{3 + active_direction_idx})")
+        else:
+            print("  无方向激活")
+
+    print("\n✅ 方向编码演示完成!")

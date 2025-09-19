@@ -429,35 +429,42 @@ class PrioritizedReplayBuffer:
         return self.size
 
 
-
-
 # 测试代码
 if __name__ == "__main__":
     from .cnn_network import create_snake_cnn
 
-    # 创建网络
-    network = create_snake_cnn(10, 10, num_actions=3)
+    # 测试不同预处理器类型的代理创建
+    test_configs = [
+        ('basic', 8),  # 基础预处理器，现在包含方向信息，8通道（4个方向通道）
+    ]
 
-    # 创建DQN代理
-    agent = DQNAgent(
-        network=network,
-        state_shape=(10, 10),
-        num_actions=3,
-        memory_size=1000,
-        batch_size=32
-    )
+    for preprocessor_type, expected_channels in test_configs:
+        print(f"\n=== 测试 {preprocessor_type} 预处理器 ===")
 
-    print("✅ DQN代理创建成功")
-    print(f"设备: {agent.device}")
-    print(f"动作映射: {agent.action_mapping}")
+        # 创建网络
+        network = create_snake_cnn(10, 10, num_actions=3, input_channels=expected_channels)
+        print(f"网络输入通道数: {expected_channels}")
 
-    # 测试动作选择
-    test_state = np.random.randint(0, 4, (10, 10))  # 模拟游戏状态
-    action = agent.select_action(test_state, training=True)
-    print(f"选择的动作: {action} ({agent.get_action_name(action)})")
+        # 创建DQN代理
+        agent = DQNAgent(
+            network=network,
+            state_shape=(10, 10),
+            num_actions=3,
+            memory_size=1000,
+            batch_size=32
+        )
 
-    # 测试经验存储
-    agent.store_experience(test_state, action, 1.0, test_state, False)
-    print(f"经验缓冲区大小: {len(agent.memory)}")
+        print("✅ DQN代理创建成功")
+        print(f"设备: {agent.device}")
+        print(f"动作映射: {agent.action_mapping}")
 
-    print("✅ DQN代理基本功能测试通过!")
+        # 测试动作选择 (使用模拟的预处理状态)
+        test_state = np.random.randn(expected_channels, 10, 10).astype(np.float32)
+        action = agent.select_action(test_state, training=True)
+        print(f"选择的动作: {action} ({agent.get_action_name(action)})")
+
+        # 测试经验存储
+        agent.store_experience(test_state, action, 1.0, test_state, False)
+        print(f"经验缓冲区大小: {len(agent.memory)}")
+
+    print("\n✅ 所有DQN代理测试通过!")

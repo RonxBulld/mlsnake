@@ -35,16 +35,17 @@ class SnakeCNN(nn.Module):
     """
     贪吃蛇游戏的CNN网络架构 (优化版)
 
-    输入: 二维网格状态 (batch_size, 3, height, width)
+    输入: 二维网格状态 (batch_size, 8, height, width)
     输出: 3个动作的Q值 (batch_size, 3)
 
     优化特性：
     - 残差连接增强梯度流动
     - 注意力机制聚焦重要区域
     - 更大的网络容量
+    - 包含方向信息编码
     """
 
-    def __init__(self, input_height: int, input_width: int, num_actions: int = 3):
+    def __init__(self, input_height: int, input_width: int, num_actions: int = 3, input_channels: int = 8):
         """
         初始化CNN网络
 
@@ -52,15 +53,17 @@ class SnakeCNN(nn.Module):
             input_height: 输入网格高度
             input_width: 输入网格宽度
             num_actions: 动作数量（默认3: left, right, straight）
+            input_channels: 输入通道数（默认3，根据预处理器类型调整）
         """
         super(SnakeCNN, self).__init__()
 
         self.input_height = input_height
         self.input_width = input_width
         self.num_actions = num_actions
+        self.input_channels = input_channels
 
-        # 卷积层1: 输入通道3 -> 输出通道64, 更大的初始容量
-        self.conv1 = nn.Conv2d(3, 64, kernel_size=3, stride=1, padding=1)
+        # 卷积层1: 输入通道可变 -> 输出通道64, 更大的初始容量
+        self.conv1 = nn.Conv2d(input_channels, 64, kernel_size=3, stride=1, padding=1)
         self.bn1 = nn.BatchNorm2d(64)
 
         # 卷积层2: 64 -> 128通道
@@ -196,19 +199,20 @@ class SnakeCNNDueling(nn.Module):
     Q(s,a) = V(s) + A(s,a)
     其中V(s)是状态价值，A(s,a)是动作优势
 
-    输入: 二维网格状态 (batch_size, 3, height, width)
+    输入: 二维网格状态 (batch_size, 8, height, width)
     输出: 3个动作的Q值 (batch_size, 3)
     """
 
-    def __init__(self, input_height: int, input_width: int, num_actions: int = 3):
+    def __init__(self, input_height: int, input_width: int, num_actions: int = 3, input_channels: int = 8):
         super(SnakeCNNDueling, self).__init__()
 
         self.input_height = input_height
         self.input_width = input_width
         self.num_actions = num_actions
+        self.input_channels = input_channels
 
         # 特征提取层（与基础CNN相同）
-        self.conv1 = nn.Conv2d(3, 32, kernel_size=3, stride=1, padding=1)
+        self.conv1 = nn.Conv2d(input_channels, 32, kernel_size=3, stride=1, padding=1)
         self.bn1 = nn.BatchNorm2d(32)
 
         self.conv2 = nn.Conv2d(32, 64, kernel_size=3, stride=1, padding=1)
@@ -294,7 +298,8 @@ class SnakeCNNDueling(nn.Module):
 
 
 def create_snake_cnn(input_height: int, input_width: int, num_actions: int = 3,
-                     use_dueling: bool = False, use_enhanced: bool = True) -> nn.Module:
+                     use_dueling: bool = False, use_enhanced: bool = True,
+                     input_channels: int = 8) -> nn.Module:
     """
     创建贪吃蛇CNN网络的工厂函数
 
@@ -304,14 +309,15 @@ def create_snake_cnn(input_height: int, input_width: int, num_actions: int = 3,
         num_actions: 动作数量
         use_dueling: 是否使用Dueling DQN架构
         use_enhanced: 是否使用增强版网络架构（残差连接+注意力）
+        input_channels: 输入通道数（根据预处理器类型调整）
 
     Returns:
         CNN网络模型
     """
     if use_dueling:
-        return SnakeCNNDueling(input_height, input_width, num_actions)
+        return SnakeCNNDueling(input_height, input_width, num_actions, input_channels)
     else:
-        return SnakeCNN(input_height, input_width, num_actions)
+        return SnakeCNN(input_height, input_width, num_actions, input_channels)
 
 
 # 测试代码
@@ -324,29 +330,35 @@ if __name__ == "__main__":
         (15, 25),  # 不规则尺寸
     ]
 
+    # 测试不同输入通道数的配置
+    channel_configs = [3, 4, 8]  # 3为向后兼容，4为旧版本，8为新版本（4个方向通道）
+
     for height, width in test_configs:
         print(f"\n测试网格尺寸: {height}x{width}")
 
-        # 测试基础CNN
-        model = create_snake_cnn(height, width, use_dueling=False)
-        print(f"基础CNN参数数量: {sum(p.numel() for p in model.parameters())}")
+        for channels in channel_configs:
+            print(f"\n  测试{channels}通道输入:")
 
-        # 测试Dueling CNN
-        dueling_model = create_snake_cnn(height, width, use_dueling=True)
-        print(f"Dueling CNN参数数量: {sum(p.numel() for p in dueling_model.parameters())}")
+            # 测试基础CNN
+            model = create_snake_cnn(height, width, use_dueling=False, input_channels=channels)
+            print(f"    基础CNN参数数量: {sum(p.numel() for p in model.parameters())}")
 
-        # 测试前向传播
-        batch_size = 4
-        x = torch.randn(batch_size, 3, height, width)
+            # 测试Dueling CNN
+            dueling_model = create_snake_cnn(height, width, use_dueling=True, input_channels=channels)
+            print(f"    Dueling CNN参数数量: {sum(p.numel() for p in dueling_model.parameters())}")
 
-        with torch.no_grad():
-            output = model(x)
-            dueling_output = dueling_model(x)
+            # 测试前向传播
+            batch_size = 4
+            x = torch.randn(batch_size, channels, height, width)
 
-        print(f"输入形状: {x.shape} (3通道)")
-        print(f"基础CNN输出形状: {output.shape}")
-        print(f"Dueling CNN输出形状: {dueling_output.shape}")
-        assert output.shape == (batch_size, 3), f"输出形状错误: {output.shape}"
-        assert dueling_output.shape == (batch_size, 3), f"Dueling输出形状错误: {dueling_output.shape}"
+            with torch.no_grad():
+                output = model(x)
+                dueling_output = dueling_model(x)
+
+            print(f"    输入形状: {x.shape} ({channels}通道)")
+            print(f"    基础CNN输出形状: {output.shape}")
+            print(f"    Dueling CNN输出形状: {dueling_output.shape}")
+            assert output.shape == (batch_size, 3), f"输出形状错误: {output.shape}"
+            assert dueling_output.shape == (batch_size, 3), f"Dueling输出形状错误: {dueling_output.shape}"
 
     print("\n✅ 所有网络架构测试通过!")
