@@ -207,9 +207,9 @@ def main():
             print("\n📋 所有可用配置:")
             configs = [
                 "quick_train", "high_performance", "debug",
-                "reward_basic", "reward_distance", "reward_advanced",
-                "network_basic", "network_dueling",
-                "preproc_basic", "preproc_distance",
+                "reward_basic", "reward_advanced",
+                "network_basic",
+                "preproc_simple",
                 "size_small", "size_medium", "size_large"
             ]
             for config in configs:

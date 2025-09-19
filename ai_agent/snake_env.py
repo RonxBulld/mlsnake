@@ -53,7 +53,7 @@ class SnakeEnv(gym.Env):
         height: int = 20,
         max_steps: int = 1000,
         reward_type: str = 'simplified',
-        preprocessor_type: str = 'basic',
+        preprocessor_type: str = 'simple',
         render_mode: Optional[str] = None,
         **kwargs
     ):
@@ -88,7 +88,7 @@ class SnakeEnv(gym.Env):
         obs_shape = self.preprocessor.get_output_shape()
         self.observation_space = spaces.Box(
             low=0.0,
-            high=1.0,  # 归一化后的值
+            high=3.0,  # GameState枚举值范围 [0, 3]
             shape=obs_shape,
             dtype=np.float32
         )
@@ -106,6 +106,10 @@ class SnakeEnv(gym.Env):
         self.score = 0
         self.last_food_steps = 0
         self.total_reward = 0.0
+
+        # 状态历史缓冲区（用于多帧状态序列）
+        self.state_history = []
+        self.max_history_frames = 4  # 保持4帧历史状态
 
         # 颜色定义（用于渲染）
         self.colors = {
@@ -136,6 +140,10 @@ class SnakeEnv(gym.Env):
         self.last_food_steps = 0
         self.total_reward = 0.0
 
+        # 初始化状态历史（用初始状态填充4帧）
+        initial_state_dict = self._get_current_state_dict()
+        self.state_history = [initial_state_dict.copy() for _ in range(self.max_history_frames)]
+
         # 获取观察
         observation = self._get_observation()
 
@@ -147,6 +155,22 @@ class SnakeEnv(gym.Env):
         }
 
         return observation, info
+
+    def _get_current_state_dict(self) -> Dict[str, Any]:
+        """
+        获取当前游戏状态的字典表示
+
+        Returns:
+            包含游戏状态信息的字典
+        """
+        return {
+            'snake_body': self.game_state.snake_body,
+            'snake_head': self.game_state.snake_head,
+            'food': self.game_state.food,
+            'direction': self.direction,
+            'width': self.width,
+            'height': self.height
+        }
 
     def step(self, action: Union[int, np.ndarray]) -> Tuple[np.ndarray, float, bool, bool, Dict[str, Any]]:
         """
@@ -201,6 +225,13 @@ class SnakeEnv(gym.Env):
         # 更新状态（在食物生成逻辑之后）
         self.game_state = new_state
 
+        # 更新状态历史（在执行动作后）
+        current_state_dict = self._get_current_state_dict()
+        self.state_history.append(current_state_dict)
+        # 保持历史缓冲区大小
+        if len(self.state_history) > self.max_history_frames:
+            self.state_history.pop(0)
+
         self.current_step += 1
 
         # 计算奖励
@@ -241,23 +272,20 @@ class SnakeEnv(gym.Env):
 
     def _get_observation(self) -> np.ndarray:
         """
-        获取当前观察
+        获取当前观察（四帧状态序列）
 
         Returns:
-            观察数组
+            观察数组（四帧状态序列）
         """
-        # 构建状态字典
-        state_dict = {
-            'snake_body': self.game_state.snake_body,
-            'snake_head': self.game_state.snake_head,
-            'food': self.game_state.food,
-            'direction': self.direction,
-            'width': self.width,
-            'height': self.height
-        }
+        # 使用状态历史作为输入（最新的4帧状态）
+        # 确保有足够的帧，如果不够则用当前状态填充
+        if len(self.state_history) < self.max_history_frames:
+            current_state = self._get_current_state_dict()
+            while len(self.state_history) < self.max_history_frames:
+                self.state_history.insert(0, current_state.copy())
 
-        # 使用预处理器处理状态
-        observation = self.preprocessor.preprocess(state_dict)
+        # 使用预处理器处理四帧状态序列
+        observation = self.preprocessor.preprocess(self.state_history)
 
         return observation.numpy()
 

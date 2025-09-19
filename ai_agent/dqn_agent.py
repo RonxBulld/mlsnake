@@ -32,7 +32,6 @@ class DQNAgent:
     - ε-greedy探索策略
     - 目标网络 (Target Network)
     - 经验回放 (Experience Replay)
-    - 双重DQN (Double DQN)
     - 梯度裁剪
     - 学习率衰减
     """
@@ -51,7 +50,6 @@ class DQNAgent:
         epsilon_decay: float = 0.995,
         target_update_freq: int = 1000,
         update_target_per_episode: bool = False,  # 每一局都更新目标网络
-        use_double_dqn: bool = True,
         device: str = 'auto'
     ):
         """
@@ -70,7 +68,6 @@ class DQNAgent:
             epsilon_decay: ε衰减率
             target_update_freq: 目标网络更新频率（当update_target_per_episode=False时使用）
             update_target_per_episode: 是否每一局都更新目标网络
-            use_double_dqn: 是否使用双重DQN
             device: 计算设备 ('auto', 'cpu', 'cuda')
         """
         self.state_shape = state_shape
@@ -82,7 +79,6 @@ class DQNAgent:
         self.epsilon_decay = epsilon_decay
         self.target_update_freq = target_update_freq
         self.update_target_per_episode = update_target_per_episode
-        self.use_double_dqn = use_double_dqn
 
         # 设备设置
         if device == 'auto':
@@ -149,10 +145,12 @@ class DQNAgent:
         预处理状态为网络输入格式
 
         Args:
-            state: 状态数组，可以是原始状态 (height, width) 或预处理状态 (1, 1, height, width)
+            state: 状态数组，可以是：
+                - 单帧状态 (height, width)
+                - 多帧状态序列 (channels, height, width)，其中channels=32表示4帧×8通道
 
         Returns:
-            张量格式 (1, 1, height, width)
+            张量格式 (1, channels, height, width)
         """
         # 如果已经是torch张量，直接返回
         if isinstance(state, torch.Tensor):
@@ -164,15 +162,18 @@ class DQNAgent:
 
         # 检查状态维度
         if state.ndim == 2:
-            # 原始状态 (height, width) -> 添加批次和通道维度
+            # 单帧原始状态 (height, width) -> 添加批次和通道维度
             state_tensor = torch.FloatTensor(state).unsqueeze(0).unsqueeze(0)
-        elif state.ndim == 4 and state.shape[0] == 1 and state.shape[1] == 1:
-            # 已经预处理的状态 (1, 1, height, width)
+        elif state.ndim == 3 and state.shape[0] == 32:
+            # 四帧状态序列 (32, height, width) -> 添加批次维度
+            state_tensor = torch.FloatTensor(state).unsqueeze(0)
+        elif state.ndim == 4 and state.shape[0] == 1:
+            # 已经预处理的状态 (1, channels, height, width)
             state_tensor = torch.FloatTensor(state)
         else:
             # 其他情况，尝试转换为张量
             state_tensor = torch.FloatTensor(state)
-            # 确保有正确的形状
+            # 确保有正确的形状 (1, channels, height, width)
             while state_tensor.ndim < 4:
                 state_tensor = state_tensor.unsqueeze(0)
 
@@ -239,15 +240,9 @@ class DQNAgent:
         # 计算当前Q值
         current_q_values = self.policy_net(states).gather(1, actions)
 
-        # 计算目标Q值
+        # 计算目标Q值（标准DQN）
         with torch.no_grad():
-            if self.use_double_dqn:
-                # 双重DQN：使用policy_net选择动作，target_net评估Q值
-                next_actions = self.policy_net(next_states).argmax(dim=1, keepdim=True)
-                next_q_values = self.target_net(next_states).gather(1, next_actions)
-            else:
-                # 标准DQN
-                next_q_values = self.target_net(next_states).max(dim=1, keepdim=True)[0]
+            next_q_values = self.target_net(next_states).max(dim=1, keepdim=True)[0]
 
             # 计算目标Q值
             target_q_values = rewards + (1 - dones) * self.gamma * next_q_values
@@ -433,38 +428,32 @@ class PrioritizedReplayBuffer:
 if __name__ == "__main__":
     from .cnn_network import create_snake_cnn
 
-    # 测试不同预处理器类型的代理创建
-    test_configs = [
-        ('basic', 8),  # 基础预处理器，现在包含方向信息，8通道（4个方向通道）
-    ]
+    print("🎯 DQN代理测试 - 使用简化预处理器")
 
-    for preprocessor_type, expected_channels in test_configs:
-        print(f"\n=== 测试 {preprocessor_type} 预处理器 ===")
+    # 创建网络（4通道输入）
+    network = create_snake_cnn(10, 10, num_actions=3)
+    print(f"网络输入通道数: 4 (4帧堆叠)")
 
-        # 创建网络
-        network = create_snake_cnn(10, 10, num_actions=3, input_channels=expected_channels)
-        print(f"网络输入通道数: {expected_channels}")
+    # 创建DQN代理
+    agent = DQNAgent(
+        network=network,
+        state_shape=(10, 10),
+        num_actions=3,
+        memory_size=1000,
+        batch_size=32
+    )
 
-        # 创建DQN代理
-        agent = DQNAgent(
-            network=network,
-            state_shape=(10, 10),
-            num_actions=3,
-            memory_size=1000,
-            batch_size=32
-        )
+    print("✅ DQN代理创建成功")
+    print(f"设备: {agent.device}")
+    print(f"动作映射: {agent.action_mapping}")
 
-        print("✅ DQN代理创建成功")
-        print(f"设备: {agent.device}")
-        print(f"动作映射: {agent.action_mapping}")
+    # 测试动作选择 (使用4帧堆叠的模拟状态)
+    test_state = np.random.randn(4, 10, 10).astype(np.float32)  # 4帧堆叠
+    action = agent.select_action(test_state, training=True)
+    print(f"选择的动作: {action} ({agent.get_action_name(action)})")
 
-        # 测试动作选择 (使用模拟的预处理状态)
-        test_state = np.random.randn(expected_channels, 10, 10).astype(np.float32)
-        action = agent.select_action(test_state, training=True)
-        print(f"选择的动作: {action} ({agent.get_action_name(action)})")
+    # 测试经验存储
+    agent.store_experience(test_state, action, 1.0, test_state, False)
+    print(f"经验缓冲区大小: {len(agent.memory)}")
 
-        # 测试经验存储
-        agent.store_experience(test_state, action, 1.0, test_state, False)
-        print(f"经验缓冲区大小: {len(agent.memory)}")
-
-    print("\n✅ 所有DQN代理测试通过!")
+    print("\n✅ DQN代理测试通过!")

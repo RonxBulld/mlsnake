@@ -64,7 +64,7 @@ class ModelEvaluator:
         width: int = 20,
         height: int = 20,
         max_steps: int = 1000,
-        preprocessor_type: str = 'basic',
+        preprocessor_type: str = 'simple',
         device: str = 'auto'
     ):
         """

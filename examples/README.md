@@ -63,14 +63,14 @@ python train.py --config high_performance --max-episodes 500
 - `high_performance` - 高性能训练配置（2-8小时）
 - `debug` - 调试配置
 
-### 消融实验配置
+### 可用配置
+- `quick_train` - 快速训练配置
+- `high_performance` - 高性能训练配置
+- `debug` - 调试配置
 - `reward_basic` - 基础奖励函数
-- `reward_distance` - 距离奖励函数
 - `reward_advanced` - 高级奖励函数
 - `network_basic` - 基础网络架构
-- `network_dueling` - Dueling网络架构
-- `preproc_basic` - 基础状态预处理
-- `preproc_distance` - 距离状态预处理
+- `preproc_simple` - 简化的二维网格预处理（推荐）
 - `size_small` - 小尺寸网格（10x10）
 - `size_medium` - 中等尺寸网格（15x15）
 - `size_large` - 大尺寸网格（30x30）

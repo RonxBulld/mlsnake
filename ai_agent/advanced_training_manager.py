@@ -129,7 +129,7 @@ class AdvancedTrainingManager:
         eval_episodes: int = 10,
         reward_type: str = 'simplified',
         reward_config: Optional[Dict[str, Any]] = None,
-        preprocessor_type: str = 'basic',
+        preprocessor_type: str = 'simple',
         device: str = 'auto',
         log_dir: str = './logs',
         render: bool = False,
@@ -149,7 +149,7 @@ class AdvancedTrainingManager:
             eval_episodes: 评估时测试的轮数
             reward_type: 奖励函数类型 ('simplified')
             reward_config: 奖励函数配置参数
-            preprocessor_type: 状态预处理器类型 ('basic', 'distance', 'vision')
+            preprocessor_type: 状态预处理器类型 ('simple')
             device: 计算设备
             log_dir: 日志目录
             render: 是否渲染游戏界面
@@ -206,7 +206,8 @@ class AdvancedTrainingManager:
             'losses': [],
             'epsilons': [],
             'eval_scores': [],  # 统一字段名称
-            'eval_rewards': []   # 统一字段名称
+            'eval_rewards': [],  # 统一字段名称
+            'skipped_experiences': []  # 记录每轮跳过的经验存储次数
         }
 
         # Action记录相关
@@ -239,8 +240,7 @@ class AdvancedTrainingManager:
 
         network = create_snake_cnn(
             self.width, self.height,
-            num_actions=3,
-            use_dueling=kwargs.get('use_dueling', False)
+            num_actions=3
         )
 
         # 优化后的训练参数
@@ -254,12 +254,11 @@ class AdvancedTrainingManager:
             'epsilon_decay': kwargs.get('epsilon_decay', 0.999),   # 更慢的探索衰减
             'target_update_freq': kwargs.get('target_update_freq', 1000),  # 更频繁的目标网络更新
             'update_target_per_episode': kwargs.get('update_target_per_episode', False),  # 每局更新目标网络
-            'use_double_dqn': kwargs.get('use_double_dqn', True),
         }
 
         return DQNAgent(
             network=network,
-            state_shape=(self.height, self.width),
+            state_shape=(self.height, self.width),  # 2D网格状态
             num_actions=3,
             device=self.device,
             **optimized_params
@@ -435,7 +434,8 @@ class AdvancedTrainingManager:
             'score': 0,
             'total_reward': 0.0,
             'steps': 0,
-            'loss': None
+            'loss': None,
+            'skipped_experiences': 0  # 记录该轮跳过的经验存储次数
         }
 
         # 初始化Action记录
@@ -468,9 +468,13 @@ class AdvancedTrainingManager:
                     episode_stats['total_reward'], epsilon, recent_avg_score
                 )
 
-            # 存储经验
+            # 存储经验（只有在step >= 4时才存储，确保状态历史完整）
             done = terminated or truncated
-            self.agent.store_experience(obs, action, reward, next_obs, done)
+            if episode_stats['steps'] >= 3:  # step从0开始，step=3表示第4步，状态历史包含t-3到t
+                self.agent.store_experience(obs, action, reward, next_obs, done)
+            else:
+                # 记录跳过的经验存储
+                episode_stats['skipped_experiences'] += 1
 
             # 更新状态
             obs = next_obs
@@ -580,6 +584,7 @@ class AdvancedTrainingManager:
         self.training_stats['scores'].append(episode_stats['score'])
         self.training_stats['rewards'].append(episode_stats['total_reward'])
         self.training_stats['lengths'].append(episode_stats['steps'])  # 保存episode长度
+        self.training_stats['skipped_experiences'].append(episode_stats['skipped_experiences'])  # 保存跳过的经验数
 
         if episode_stats['loss'] is not None:
             self.training_stats['losses'].append(episode_stats['loss'])

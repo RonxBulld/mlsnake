@@ -311,7 +311,6 @@ python3 run_all_tests.py
 | **`debug`** | 🧪 开发调试 | 1-2分钟 | 调试用 | 可视化调试，快速迭代 |
 | **`ultra_optimized`** | ⚡ 高性能优化 | 1-4小时 | 超高性能 | 集成最新优化技术 |
 | **`reward_advanced`** | 🎯 奖励函数研究 | 1-3小时 | 研究导向 | 高级奖励函数消融实验 |
-| **`network_dueling`** | 🧠 网络架构研究 | 1-3小时 | 研究导向 | Dueling DQN架构对比 |
 | **`size_small`** | 📏 小网格实验 | 10-30分钟 | 基础水平 | 10x10网格快速实验 |
 | **`size_medium`** | 📏 中等网格实验 | 30-90分钟 | 中等水平 | 15x15网格中等难度 |
 
@@ -371,16 +370,9 @@ python3 train.py --config ultra_optimized --experiment-name optimized_exp
 ```bash
 # 对比不同奖励函数效果
 python3 train.py --config reward_basic --experiment-name reward_basic
-python3 train.py --config reward_distance --experiment-name reward_distance
 python3 train.py --config reward_advanced --experiment-name reward_advanced
 ```
 
-#### 🧠 网络架构消融实验
-```bash
-# 对比不同网络架构
-python3 train.py --config network_basic --experiment-name network_basic
-python3 train.py --config network_dueling --experiment-name network_dueling
-```
 
 ### 📏 网格尺寸实验
 ```bash

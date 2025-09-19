@@ -16,10 +16,8 @@ TRAINING_CONFIG = {
         'max_steps': 1000,
     },
 
-    # 网络架构
-    'network': {
-        'use_dueling': False,
-    },
+    # 网络架构（已简化，不需要额外配置）
+    'network': {},
 
     # 训练参数
     'training': {
@@ -30,16 +28,15 @@ TRAINING_CONFIG = {
         'eval_episodes': 20,
     },
 
-    # DQN参数
+    # DQN参数（标准实现，无额外复杂特性）
     'dqn': {
         'memory_size': 50000,
-        'batch_size': 64,
+        'batch_size': 2048,
         'gamma': 0.99,
         'learning_rate': 1e-4,
         'epsilon_start': 1.0,
         'epsilon_end': 0.01,
         'epsilon_decay': 0.995,
-        'use_double_dqn': True,
     },
 
     # 奖励函数
@@ -50,7 +47,7 @@ TRAINING_CONFIG = {
 
     # 状态预处理
     'preprocessor': {
-        'type': 'basic',  # 可选: 'basic', 'distance', 'vision'
+        'type': 'simple',  # 简化的二维网格预处理器
     },
 
     # 目录设置
