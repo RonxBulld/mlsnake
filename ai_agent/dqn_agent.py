@@ -158,26 +158,54 @@ class DQNAgent:
 
         # 确保状态是numpy数组
         if not isinstance(state, np.ndarray):
-            state = np.array(state)
+            state = np.array(state, dtype=np.float32)
+
+        # 确保数据类型为float32
+        if state.dtype != np.float32:
+            state = state.astype(np.float32)
 
         # 检查状态维度
         if state.ndim == 2:
             # 单帧原始状态 (height, width) -> 添加批次和通道维度
-            state_tensor = torch.FloatTensor(state).unsqueeze(0).unsqueeze(0)
+            state_tensor = torch.from_numpy(state).unsqueeze(0).unsqueeze(0)
         elif state.ndim == 3 and state.shape[0] == 32:
             # 四帧状态序列 (32, height, width) -> 添加批次维度
-            state_tensor = torch.FloatTensor(state).unsqueeze(0)
+            state_tensor = torch.from_numpy(state).unsqueeze(0)
         elif state.ndim == 4 and state.shape[0] == 1:
             # 已经预处理的状态 (1, channels, height, width)
-            state_tensor = torch.FloatTensor(state)
+            state_tensor = torch.from_numpy(state)
         else:
             # 其他情况，尝试转换为张量
-            state_tensor = torch.FloatTensor(state)
+            state_tensor = torch.from_numpy(state)
             # 确保有正确的形状 (1, channels, height, width)
             while state_tensor.ndim < 4:
                 state_tensor = state_tensor.unsqueeze(0)
 
         return state_tensor
+
+    def _preprocess_states_batch(self, states) -> torch.Tensor:
+        """
+        批量预处理状态列表为网络输入格式
+
+        Args:
+            states: 状态列表，每个状态可以是：
+                - 单帧状态 (height, width)
+                - 多帧状态序列 (channels, height, width)
+
+        Returns:
+            张量格式 (batch_size, channels, height, width)
+        """
+        if not states:
+            return torch.empty(0, 0, 0, 0, dtype=torch.float32, device=self.device)
+
+        # 预处理所有状态
+        processed_states = []
+        for state in states:
+            processed = self._preprocess_state(state)
+            processed_states.append(processed.squeeze(0))  # 移除批次维度
+
+        # 批量堆叠
+        return torch.stack(processed_states)
 
     def store_experience(self, state: np.ndarray, action: int, reward: float,
                         next_state: np.ndarray, done: bool):
@@ -210,11 +238,11 @@ class DQNAgent:
         batch = random.sample(self.memory, self.batch_size)
         batch = Experience(*zip(*batch))
 
-        # 转换为张量
-        states = torch.stack([self._preprocess_state(s).squeeze(0) for s in batch.state])
+        # 转换为张量（使用批量预处理优化性能）
+        states = self._preprocess_states_batch(batch.state)
         actions = torch.LongTensor(batch.action).unsqueeze(1)
         rewards = torch.FloatTensor(batch.reward).unsqueeze(1)
-        next_states = torch.stack([self._preprocess_state(s).squeeze(0) for s in batch.next_state])
+        next_states = self._preprocess_states_batch(batch.next_state)
         dones = torch.FloatTensor(batch.done).unsqueeze(1)
 
         return states, actions, rewards, next_states, dones

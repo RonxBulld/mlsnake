@@ -136,6 +136,7 @@ import sys
 import os
 import numpy as np
 import random
+import subprocess
 from pathlib import Path
 from typing import Optional
 
@@ -193,6 +194,14 @@ def parse_args():
                        help='启用每局更新目标网络策略')
     parser.add_argument('--target-update-freq', type=int, default=1000,
                        help='目标网络更新频率（步数，默认1000）')
+
+    # Profiling参数
+    parser.add_argument('--profile', action='store_true',
+                       help='启用性能profiling并生成火焰图')
+    parser.add_argument('--profile-output', type=str, default='flamegraph.html',
+                       help='火焰图输出文件路径（默认：flamegraph.html）')
+    parser.add_argument('--profile-duration', type=int, default=60,
+                       help='profiling持续时间（秒，默认60秒）')
 
     return parser.parse_args()
 
@@ -291,6 +300,49 @@ def main():
     print(f"\n实验目录: {Path('./experiments') / args.experiment_name}")
 
     try:
+        # Profiling模式
+        if args.profile:
+            print("\n🔥 启用性能profiling模式")
+            print(f"📊 将生成火焰图到: {args.profile_output}")
+            print(f"⏱️  profiling持续时间: {args.profile_duration}秒")
+
+            # 构建py-spy命令
+            cmd = [
+                'py-spy', 'record',
+                '--output', args.profile_output,
+                '--duration', str(args.profile_duration),
+                '--format', 'flamegraph',
+                '--', sys.executable, __file__
+            ]
+
+            # 重新构建命令行参数（排除profiling相关参数）
+            original_args = sys.argv[1:]
+            filtered_args = []
+            i = 0
+            while i < len(original_args):
+                arg = original_args[i]
+                # 处理profiling相关参数
+                if arg == '--profile':
+                    # --profile 是标志参数，没有值，直接跳过
+                    i += 1
+                    continue
+                elif arg in ['--profile-output', '--profile-duration']:
+                    # 这些参数有值，跳过参数和值
+                    i += 2
+                    continue
+                elif arg.startswith('--profile'):
+                    # 处理 --profile=value 形式的参数
+                    i += 1
+                    continue
+                else:
+                    filtered_args.append(arg)
+                    i += 1
+            cmd.extend(filtered_args)
+
+            subprocess.run(cmd)
+            print(f"\n✅ 火焰图已生成: {args.profile_output}")
+            return 0
+
         # 训练模式
         print("\n🚀 开始训练...")
         run_training(config, args)

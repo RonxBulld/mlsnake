@@ -270,39 +270,53 @@ fi
 cleanup() {
     print_info "清理资源..."
 
-    # 如果训练成功，先同步结果文件回本地
-    if [[ -n "$REMOTE_WORKSPACE" && "$TRAIN_SUCCESS" == "true" ]]; then
-        print_info "同步训练结果回本地..."
+    # 使用 subshell 执行清理操作，即使出错也不会影响关机
+    (
+        # 在 subshell 中设置错误处理
+        set +e  # 不因错误退出 subshell
 
-        # 同步训练结果（排除源代码文件，只同步新生成的结果文件）
-        if ! rsync -avz --exclude='*.py' --exclude='__pycache__/' --exclude='.git/' --exclude='*.pyc' --exclude='*.pth' \
-             -e "ssh -p $PORT -o StrictHostKeyChecking=no" \
-             "$USER@$HOST:$REMOTE_WORKSPACE/" "$LOCAL_DIR/"; then
-            print_warning "训练结果同步失败"
-        else
-            print_success "训练结果同步成功"
-        fi
+        # 如果训练成功，先同步结果文件回本地
+        if [[ -n "$REMOTE_WORKSPACE" && "$TRAIN_SUCCESS" == "true" ]]; then
+            print_info "同步训练结果回本地..."
 
-        # 同步models目录的结果
-        if ssh -p "$PORT" "$USER@$HOST" "export PATH=$REMOTE_PATH && test -d $REMOTE_MODELS_DIR" 2>/dev/null; then
-            print_info "同步models结果..."
-            if ! rsync -avz -e "ssh -p $PORT -o StrictHostKeyChecking=no" \
-                 "$USER@$HOST:$REMOTE_MODELS_DIR/" "$LOCAL_DIR/models/"; then
-                print_warning "models结果同步失败"
+            # 同步训练结果（排除源代码文件，只同步新生成的结果文件）
+            if ! rsync -avz --exclude='*.py' --exclude='__pycache__/' --exclude='.git/' --exclude='*.pyc' --exclude='*.pth' \
+                 -e "ssh -p $PORT -o StrictHostKeyChecking=no" \
+                 "$USER@$HOST:$REMOTE_WORKSPACE/" "$LOCAL_DIR/" 2>/dev/null; then
+                print_warning "训练结果同步失败"
             else
-                print_success "models结果同步成功"
+                print_success "训练结果同步成功"
+            fi
+
+            # 同步models目录的结果
+            if ssh -p "$PORT" "$USER@$HOST" "export PATH=$REMOTE_PATH && test -d $REMOTE_MODELS_DIR" 2>/dev/null; then
+                print_info "同步models结果..."
+                if ! rsync -avz -e "ssh -p $PORT -o StrictHostKeyChecking=no" \
+                     "$USER@$HOST:$REMOTE_MODELS_DIR/" "$LOCAL_DIR/models/" 2>/dev/null; then
+                    print_warning "models结果同步失败"
+                else
+                    print_success "models结果同步成功"
+                fi
             fi
         fi
-    fi
 
-    # 删除远程工作目录
-    if [[ -n "$PORT" && -n "$USER" && -n "$HOST" && -n "$REMOTE_WORKSPACE" ]]; then
-        print_info "删除远程工作目录..."
-        ssh -p "$PORT" "$USER@$HOST" "export PATH=$REMOTE_PATH && rm -rf $REMOTE_WORKSPACE" 2>/dev/null || print_warning "删除远程工作目录失败"
-    fi
+        # 删除远程工作目录
+        if [[ -n "$PORT" && -n "$USER" && -n "$HOST" && -n "$REMOTE_WORKSPACE" ]]; then
+            print_info "删除远程工作目录..."
+            ssh -p "$PORT" "$USER@$HOST" "export PATH=$REMOTE_PATH && rm -rf $REMOTE_WORKSPACE" 2>/dev/null || print_warning "删除远程工作目录失败"
+        fi
 
-    print_success "清理完成"
+        print_success "清理完成"
+    )
+
+    # 最后执行关机操作，确保一切操作都完成后才关机
+    # 使用双重保护：无论cleanup内部是否出错，都要尝试关机
+    print_info "执行最终关机操作..."
+    shutdown_remote_server
 }
+
+# 设置退出时的清理
+trap cleanup EXIT
 
 # 安装Python依赖
 print_info "检查并安装Python依赖..."
@@ -320,9 +334,6 @@ if ssh -p "$PORT" "$USER@$HOST" "export PATH=$REMOTE_PATH && test -f $REMOTE_WOR
 else
     print_info "未检测到requirements.txt文件，跳过依赖安装"
 fi
-
-# 设置退出时的清理
-trap cleanup EXIT
 
 # 检查并添加默认的model_path参数
 if [[ "$COMMAND" != *"--model-path"* ]]; then
@@ -364,9 +375,6 @@ else
     fi
     TRAIN_SUCCESS=false
 fi
-
-# 无论训练成功还是失败，都执行关机操作
-shutdown_remote_server
 
 # 根据训练结果设置退出码
 if [[ "$TRAIN_SUCCESS" == "true" ]]; then
