@@ -67,8 +67,8 @@ class SimplifiedRewardFunction(RewardFunction):
     完全简化的奖励设计，只考虑四个基本情况：
     - 吃到食物: +100
     - 死亡: -100
-    - 靠近食物: +0.9
-    - 距离不变或远离: -1.1
+    - 靠近食物: +0.1
+    - 距离不变或远离: -0.1
     """
 
     def __init__(self, config: Optional[Dict[str, Any]] = None):
@@ -77,8 +77,8 @@ class SimplifiedRewardFunction(RewardFunction):
         default_config = {
             'food_reward': 100.0,      # 吃食物奖励
             'death_penalty': -100.0,   # 死亡惩罚
-            'closer_reward': 0.9,      # 靠近食物奖励
-            'farther_penalty': -1.1,   # 距离不变或远离惩罚
+            'closer_reward': 0.1,      # 靠近食物奖励
+            'farther_penalty': -0.1,   # 距离不变或远离惩罚
         }
 
         self.config.update(default_config)
