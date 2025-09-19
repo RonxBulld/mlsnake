@@ -16,8 +16,10 @@ TRAINING_CONFIG = {
         'max_steps': 1000,
     },
 
-    # 网络架构（已简化，不需要额外配置）
-    'network': {},
+    # 网络架构配置（已优化为Dueling DQN）
+    'network': {
+        'architecture': 'dueling',  # 采用Dueling DQN架构
+    },
 
     # 训练参数
     'training': {
@@ -28,15 +30,17 @@ TRAINING_CONFIG = {
         'eval_episodes': 20,
     },
 
-    # DQN参数（标准实现，无额外复杂特性）
+    # DQN参数（优化配置：Dueling + Double DQN）
     'dqn': {
-        'memory_size': 50000,
-        'batch_size': 2048,
+        'memory_size': 100000,  # 更大的经验回放缓冲区
+        'batch_size': 128,      # 优化批次大小
         'gamma': 0.99,
-        'learning_rate': 1e-4,
+        'learning_rate': 5e-4,  # 优化学习率
         'epsilon_start': 1.0,
-        'epsilon_end': 0.01,
-        'epsilon_decay': 0.995,
+        'epsilon_end': 0.05,    # 优化最终探索率
+        'epsilon_decay': 0.999, # 优化衰减率
+        'target_update_freq': 500, # 更频繁更新目标网络
+        'update_target_per_episode': True, # 每局更新目标网络
     },
 
     # 奖励函数

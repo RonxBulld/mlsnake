@@ -44,12 +44,13 @@ class DQNAgent:
         memory_size: int = 10000,
         batch_size: int = 64,
         gamma: float = 0.99,
-        learning_rate: float = 1e-4,
+        learning_rate: float = 5e-4,  # 优化后的学习率
         epsilon_start: float = 1.0,
-        epsilon_end: float = 0.01,
-        epsilon_decay: float = 0.995,
-        target_update_freq: int = 1000,
-        update_target_per_episode: bool = False,  # 每一局都更新目标网络
+        epsilon_end: float = 0.05,  # 优化后的最终探索率
+        epsilon_decay: float = 0.999,  # 优化后的衰减率
+        target_update_freq: int = 500,  # 更频繁的目标网络更新
+        update_target_per_episode: bool = True,  # 每局更新目标网络
+        use_double_dqn: bool = True,  # 默认启用Double DQN
         device: str = 'auto'
     ):
         """
@@ -68,6 +69,7 @@ class DQNAgent:
             epsilon_decay: ε衰减率
             target_update_freq: 目标网络更新频率（当update_target_per_episode=False时使用）
             update_target_per_episode: 是否每一局都更新目标网络
+            use_double_dqn: 是否启用Double DQN（减少过估计）
             device: 计算设备 ('auto', 'cpu', 'cuda')
         """
         self.state_shape = state_shape
@@ -79,6 +81,7 @@ class DQNAgent:
         self.epsilon_decay = epsilon_decay
         self.target_update_freq = target_update_freq
         self.update_target_per_episode = update_target_per_episode
+        self.use_double_dqn = use_double_dqn
 
         # 设备设置
         if device == 'auto':
@@ -268,9 +271,18 @@ class DQNAgent:
         # 计算当前Q值
         current_q_values = self.policy_net(states).gather(1, actions)
 
-        # 计算目标Q值（标准DQN）
+        # 计算目标Q值
         with torch.no_grad():
-            next_q_values = self.target_net(next_states).max(dim=1, keepdim=True)[0]
+            if self.use_double_dqn:
+                # Double DQN: 使用主网络选择动作，目标网络评估Q值
+                # 1. 使用主网络选择下一个状态的最优动作
+                next_actions = self.policy_net(next_states).argmax(dim=1, keepdim=True)
+
+                # 2. 使用目标网络评估这些动作的Q值
+                next_q_values = self.target_net(next_states).gather(1, next_actions)
+            else:
+                # 标准DQN: 使用目标网络同时选择和评估动作
+                next_q_values = self.target_net(next_states).max(dim=1, keepdim=True)[0]
 
             # 计算目标Q值
             target_q_values = rewards + (1 - dones) * self.gamma * next_q_values
@@ -456,32 +468,54 @@ class PrioritizedReplayBuffer:
 if __name__ == "__main__":
     from .cnn_network import create_snake_cnn
 
-    print("🎯 DQN代理测试 - 使用简化预处理器")
+    print("🎯 DQN代理测试 - 采用Dueling DQN + Double DQN配置")
+    print("=" * 60)
 
-    # 创建网络（4通道输入）
+    # 创建Dueling DQN网络
     network = create_snake_cnn(10, 10, num_actions=3)
-    print(f"网络输入通道数: 4 (4帧堆叠)")
+    params_count = sum(p.numel() for p in network.parameters())
+    print(f"🧠 网络架构: Dueling DQN")
+    print(f"📊 网络参数数量: {params_count:,}")
+    print(f"🔗 网络输入通道数: 4 (4帧堆叠)")
 
-    # 创建DQN代理
+    # 创建优化后的DQN代理
     agent = DQNAgent(
         network=network,
         state_shape=(10, 10),
         num_actions=3,
-        memory_size=1000,
-        batch_size=32
+        memory_size=10000,
+        batch_size=128,  # 优化批次大小
+        learning_rate=5e-4,  # 优化学习率
+        epsilon_end=0.05,  # 优化最终探索率
+        epsilon_decay=0.999,  # 优化衰减率
+        use_double_dqn=True  # 启用Double DQN
     )
 
     print("✅ DQN代理创建成功")
-    print(f"设备: {agent.device}")
-    print(f"动作映射: {agent.action_mapping}")
+    print(f"🖥️  计算设备: {agent.device}")
+    print(f"🎮 动作映射: {agent.action_mapping}")
+    print(f"🎯 Double DQN: 启用")
+    print(f"📈 学习率: {agent.optimizer.param_groups[0]['lr']}")
 
     # 测试动作选择 (使用4帧堆叠的模拟状态)
     test_state = np.random.randn(4, 10, 10).astype(np.float32)  # 4帧堆叠
     action = agent.select_action(test_state, training=True)
-    print(f"选择的动作: {action} ({agent.get_action_name(action)})")
+    print(f"🎲 选择的动作: {action} ({agent.get_action_name(action)})")
 
     # 测试经验存储
     agent.store_experience(test_state, action, 1.0, test_state, False)
-    print(f"经验缓冲区大小: {len(agent.memory)}")
+    print(f"💾 经验缓冲区大小: {len(agent.memory)}")
 
-    print("\n✅ DQN代理测试通过!")
+    # 测试训练步骤
+    loss = agent.train_step()
+    if loss is not None:
+        print(f"📉 初始训练损失: {loss:.4f}")
+    else:
+        print("📝 经验不足，暂时无法训练")
+
+    print("\n✅ Dueling DQN + Double DQN代理测试通过!")
+    print("🚀 配置特点:")
+    print("   • Dueling架构：分离状态值和优势函数")
+    print("   • Double DQN：减少Q值过估计")
+    print("   • 优化超参数：加速收敛")
+    print("   • 目标网络：每局更新")
