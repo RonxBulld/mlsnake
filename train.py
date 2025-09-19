@@ -23,32 +23,31 @@
 • DQN: 经典深度Q学习，包含Double DQN和Dueling Networks
 
 配置文件系统：
-- basic: 基础训练配置（推荐新手使用）
-- high_performance: 高性能训练配置（2-8小时）
-- debug: 调试和开发配置
+- 默认配置: 标准训练配置（推荐使用）
+- 自定义配置文件: 通过 --config-file 参数指定
 
 使用示例：
 
 ================ 快速开始 ================
 
 # 🏃 快速训练测试（推荐新手使用）
-python3 train.py --config basic --experiment-name first_test
+python3 train.py --experiment-name first_test
 
 ================ 完整训练 ================
 
-# 🚀 高性能完整训练
-python3 train.py --config high_performance --experiment-name full_training
+# 🚀 完整训练（可通过参数覆盖）
+python3 train.py --max-episodes 5000 --experiment-name full_training
 
-# ⚡ 超高性能优化训练 (推荐)
-python3 train.py --config ultra_optimized --experiment-name optimized_training
+# ⚡ 高性能优化训练（推荐）
+python3 train.py --max-episodes 10000 --experiment-name optimized_training
 
 ================ 自定义训练 ================
 
 # ⚙️ 自定义训练轮数和游戏尺寸
-python3 train.py --config basic --max-episodes 2000 --width 15 --height 15
+python3 train.py --max-episodes 2000 --width 15 --height 15 --experiment-name custom_training
 
 # 🎮 启用可视化训练过程
-python3 train.py --config debug --render --experiment-name visual_training
+python3 train.py --render --experiment-name visual_training
 
 
 
@@ -68,28 +67,28 @@ python3 train.py --eval-only --verbose --experiment-name detailed_eval
 # 🧪 使用自定义配置文件
 python3 train.py --config-file ./my_custom_config.json --experiment-name custom_config
 
-# 🎯 超参数覆盖
-python3 train.py --config basic --learning-rate 0.001 --batch-size 64
+# 🎯 超参数覆盖（通过命令行参数）
+python3 train.py --learning-rate 0.001 --batch-size 64 --experiment-name custom_params
 
 # 📈 启用详细日志
-python3 train.py --config high_performance --verbose --experiment-name verbose_training
+python3 train.py --verbose --experiment-name verbose_training
 
 # 🎲 设置随机种子保证可重现性
-python3 train.py --config basic --seed 42 --experiment-name reproducible_run
+python3 train.py --seed 42 --experiment-name reproducible_run
 
 ================ 开发调试 ================
 
 # 🔧 调试模式（短训练 + 详细输出）
-python3 train.py --config debug --verbose --render
+python3 train.py --max-episodes 100 --verbose --render --experiment-name debug_training
 
 # 📝 最小化测试配置
-python3 train.py --config debug --experiment-name minimal_test
+python3 train.py --max-episodes 50 --experiment-name minimal_test
 
 ================ 参数说明 ================
 
 核心参数：
-• --config: 使用预定义配置（basic/advanced/debug等）
-• --max-episodes: 训练轮数（默认根据配置）
+• --config-file: 指定自定义配置文件路径（JSON格式）
+• --max-episodes: 训练轮数（默认10000）
 • --width/--height: 游戏网格尺寸（默认20x20）
 • --experiment-name: 实验名称，用于组织输出文件
 • --eval-only: 仅评估模式，不进行训练
@@ -98,38 +97,37 @@ python3 train.py --config debug --experiment-name minimal_test
 • --seed: 设置随机种子保证可重现性
 
 配置文件系统详解：
-• basic: 基础训练，约30分钟，适合新手入门
-• debug: 调试配置，极短训练时间 + 可视化
-• high_performance: 高质量训练，2-8小时，获得最佳性能
-• ultra_optimized: 🚀 超高性能优化配置，集成最新优化技术，预期性能提升200-300%
-• reward_*: 奖励函数消融实验配置
+• 默认配置: 标准DQN训练配置（推荐使用）
+• 自定义配置: 通过JSON文件自定义所有训练参数
+  - 支持修改网络架构、训练参数、奖励函数等
+  - 详见 configs/training_configs.py 中的配置格式
 
 ================ 使用场景 ================
 
 1. 🚀 快速原型验证：
-   python3 train.py --config basic --experiment-name prototype
+   python3 train.py --max-episodes 500 --experiment-name prototype
 
 2. 🔬 完整研究实验：
-   python3 train.py --config high_performance --experiment-name research
+   python3 train.py --max-episodes 10000 --experiment-name research
 
 3. 🧪 参数对比测试：
-   python3 train.py --config basic --experiment-name baseline
-   python3 train.py --config high_performance --experiment-name advanced
+   python3 train.py --max-episodes 1000 --experiment-name baseline
+   python3 train.py --max-episodes 5000 --learning-rate 0.001 --experiment-name advanced
 
 4. 📊 模型性能评估：
    python3 train.py --eval-only --eval-episodes 200 --experiment-name performance_test
 
 5. 🎮 可视化演示：
-   python3 train.py --config debug --render --experiment-name demo
+   python3 train.py --max-episodes 100 --render --experiment-name demo
 
 ================ 最佳实践 ================
 
-• 新手从basic配置开始熟悉系统
-• 🚀 推荐使用ultra_optimized获得最佳性能 (大幅提升200-300%)
-• 研究使用high_performance获得高质量结果
-• 总是设置experiment-name来组织实验
-• 使用--seed保证实验可重现
-• 训练时间：快速配置5-15分钟，高性能配置2-8小时，优化配置1-4小时
+• 新手从默认配置开始熟悉系统（约30分钟）
+• 完整训练建议设置 --max-episodes 5000-10000
+• 总是设置 --experiment-name 来组织实验
+• 使用 --seed 保证实验可重现性
+• 可通过 --config-file 使用自定义配置文件进行高级配置
+• 训练时间：根据 --max-episodes 参数调整，通常1000轮约5-15分钟
 
 """
 
@@ -154,10 +152,8 @@ def parse_args():
     """解析命令行参数"""
     parser = argparse.ArgumentParser(description='贪吃蛇AI训练脚本')
 
-    parser.add_argument('--config', type=str, default='basic',
-                       help='训练配置名称')
     parser.add_argument('--config-file', type=str,
-                       help='自定义配置文件路径')
+                       help='自定义配置文件路径（JSON格式）')
 
     parser.add_argument('--experiment-name', type=str, default='experiment',
                        help='实验名称，用于创建子目录')
