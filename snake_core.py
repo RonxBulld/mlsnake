@@ -99,6 +99,7 @@ class GameState(Enum):
     SNAKE_BODY = 1 # 蛇身
     SNAKE_HEAD = 2 # 蛇头
     FOOD = 3       # 食物
+    WALL = 4       # 墙（新增）
 
     def __str__(self) -> str:
         """返回枚举值的字符串表示
@@ -279,8 +280,13 @@ def check_collision(head: Point, body: List[Point],
         if not isinstance(segment, Point):
             raise TypeError(f"body[{i}]必须是Point对象，得到{type(segment)}")
 
-    # 检查撞墙
+    # 检查越界（仍保留）
     if head.x < 0 or head.x >= width or head.y < 0 or head.y >= height:
+        return True, 'hit_wall'
+
+    # 检查撞到外圈墙（新增：最外一圈为墙）
+    # 可玩的有效区域为 [1, width-2] × [1, height-2]
+    if head.x == 0 or head.x == width - 1 or head.y == 0 or head.y == height - 1:
         return True, 'hit_wall'
 
     # 检查撞到蛇身
@@ -465,8 +471,13 @@ def generate_random_food(state: GameStateTuple, width: int, height: int) -> Poin
 
     available_positions = []
 
-    for x in range(width):
-        for y in range(height):
+    # 仅在可玩区域生成食物：避开外圈墙
+    # 当 width 或 height <= 2 时，无可玩区域
+    if width <= 2 or height <= 2:
+        return Point(-1, -1)
+
+    for x in range(1, width - 1):
+        for y in range(1, height - 1):
             point = Point(x, y)
             if point not in occupied:
                 available_positions.append(point)
@@ -626,6 +637,15 @@ def state_to_grid(width: int, height: int, snake_body: List[Union[Point, Tuple[i
     # 创建空的网格
     grid = np.zeros((height, width), dtype=np.int32)
 
+    # 先绘制外圈墙
+    if height >= 1 and width >= 1:
+        # 顶部与底部
+        grid[0, :] = GameState.WALL.value
+        grid[height - 1, :] = GameState.WALL.value
+        # 左右
+        grid[:, 0] = GameState.WALL.value
+        grid[:, width - 1] = GameState.WALL.value
+
     # 辅助函数：将Point或tuple转换为坐标元组（保持向后兼容）
     def to_coords(pos):
         """将位置对象转换为坐标元组格式
@@ -653,19 +673,22 @@ def state_to_grid(width: int, height: int, snake_body: List[Union[Point, Tuple[i
     if snake_body:
         for body_part in snake_body:
             x, y = to_coords(body_part)
-            if 0 <= x < width and 0 <= y < height:
+            # 蛇身只绘制在可玩区域（避免覆盖墙）
+            if 0 < x < width - 1 and 0 < y < height - 1:
                 grid[y, x] = GameState.SNAKE_BODY.value
 
     # 设置蛇头（会覆盖蛇身位置）
     if snake_head is not None:
         x, y = to_coords(snake_head)
-        if 0 <= x < width and 0 <= y < height:
+        # 蛇头只允许在可玩区域
+        if 0 < x < width - 1 and 0 < y < height - 1:
             grid[y, x] = GameState.SNAKE_HEAD.value
 
     # 设置食物（不会覆盖蛇头位置）
     if food is not None:
         x, y = to_coords(food)
-        if 0 <= x < width and 0 <= y < height:
+        # 食物只允许在可玩区域
+        if 0 < x < width - 1 and 0 < y < height - 1:
             # 如果食物位置与蛇头位置相同，不设置食物（蛇头优先）
             if not (snake_head is not None and (x, y) == to_coords(snake_head)):
                 grid[y, x] = GameState.FOOD.value

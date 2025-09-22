@@ -94,6 +94,8 @@ def print_grid_curses(stdscr, grid, title="", start_y=0):
                 stdscr.addstr(y, 1 + col * 2, "██")
             elif cell == GameState.FOOD.value:
                 stdscr.addstr(y, 1 + col * 2, "🍎")
+            elif cell == GameState.WALL.value:
+                stdscr.addstr(y, 1 + col * 2, "▓▓")
 
         if 1 + grid_width * 2 < term_width:
             stdscr.addstr(y, 1 + grid_width * 2, "│")
@@ -255,11 +257,20 @@ def show_game_over_screen(stdscr, grid, reason, score, steps, width, height):
         y += 1
 
     if y < term_height:
-        exit_text = "按任意键退出游戏..."
+        exit_text = "按 Enter 键退出游戏..."
         stdscr.addstr(y, 0, exit_text[:term_width-1])
 
     stdscr.refresh()
-    stdscr.getch()  # 等待按键
+    # 阻塞等待 Enter 键，确保画面定格
+    try:
+        stdscr.nodelay(False)
+        stdscr.keypad(True)
+    except Exception:
+        pass
+    while True:
+        ch = stdscr.getch()
+        if ch in (curses.KEY_ENTER, 10, 13):
+            break
 
 
 def game_loop(stdscr):
