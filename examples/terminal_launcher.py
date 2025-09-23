@@ -278,7 +278,7 @@ def game_loop(stdscr):
     # 游戏配置
     width, height = 20, 15
     max_starvation_steps = 200
-    game_speed = 0.15  # 游戏速度（秒每步）
+    game_speed = 0.05  # 游戏速度（秒每步）
 
     # 初始化游戏状态
     state = create_initial_state(width, height)

@@ -11,8 +11,8 @@ from typing import Dict, Any
 TRAINING_CONFIG = {
     # 环境设置
     'env': {
-        'width': 20,
-        'height': 20,
+        'width': 10,   # 课程学习：先在10x10上学习
+        'height': 10,
         'max_steps': 1000,
     },
 
@@ -25,33 +25,57 @@ TRAINING_CONFIG = {
     'training': {
         'max_episodes': 10000,
         'max_steps_per_episode': 1000,
+        'train_freq': 4,
         'update_target_freq': 1000,
         'eval_freq': 100,
         'eval_episodes': 20,
     },
 
-    # DQN参数（优化配置：Dueling + Double DQN）
+    # DQN参数（优化配置：Dueling + Double DQN + 改进探索）
     'dqn': {
         'memory_size': 100000,  # 更大的经验回放缓冲区
-        'batch_size': 128,      # 优化批次大小
+        'batch_size': 4096,      # 降低批次大小，加快预热与更新
         'gamma': 0.99,
-        'learning_rate': 5e-4,  # 优化学习率
+        'learning_rate': 2e-4,  # 降低学习率，稳定训练
         'epsilon_start': 1.0,
-        'epsilon_end': 0.05,    # 优化最终探索率
-        'epsilon_decay': 0.999, # 优化衰减率
-        'target_update_freq': 500, # 更频繁更新目标网络
-        'update_target_per_episode': True, # 每局更新目标网络
+        'epsilon_end': 0.05,    # 更低的最终探索率
+        'epsilon_decay': 0.9995, # 更慢的衰减
+        'exploration_strategy': 'epsilon_greedy',  # 前期使用 ε-greedy
+        'boltzmann_temperature': 0.6,  # 为后期切换预留
+        'target_update_freq': 500,  # 更频繁的目标网络更新
+        'update_target_per_episode': True,  # 初期每局更新更稳
+        'use_double_dqn': True,
+        'min_replay_size': 512,   # 降低预热门槛，尽快启动训练
+        # 调试日志
+        'debug': True,
+        'debug_log_freq': 200,
+        # PER（优先经验回放）参数
+        'use_per': True,
+        'per_alpha': 0.6,
+        'per_beta': 0.4,
+        'per_beta_increment': 1e-6,
     },
 
     # 奖励函数
     'reward': {
-        'type': 'simplified',
-        'config': {},
+        'type': 'improved',  # 使用改进奖励函数
+        'config': {
+            'food_reward': 100.0,        # 吃食物奖励
+            'death_penalty': -100.0,     # 死亡惩罚
+            'closer_reward': 2.0,        # 靠近奖励
+            'farther_penalty': -0.3,     # 降低远离惩罚
+            'survival_reward': 0.1,      # 降低生存奖励
+            'action_repeat_penalty': -0.3, # 减轻重复惩罚幅度
+            'max_repeat_window': 5,      # 扩大重复检测窗口
+            'max_starvation_steps': 250,  # 收紧饥饿步数，加速反馈
+            # 奖励函数调试日志
+            'debug': False,
+        },
     },
 
     # 状态预处理
     'preprocessor': {
-        'type': 'simple',  # 简化的二维网格预处理器
+        'type': 'onehot_coord',  # 端到端：One-Hot + 坐标通道预处理器
     },
 
     # 目录设置

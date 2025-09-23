@@ -174,8 +174,8 @@ def parse_args():
 
     parser.add_argument('--render', action='store_true',
                        help='训练时渲染游戏过程')
-    parser.add_argument('--render-delay', type=float, default=0.2,
-                       help='渲染延时时间（秒，默认0.2秒）')
+    parser.add_argument('--render-delay', type=float, default=0.05,
+                       help='渲染延时时间（秒，默认0.05秒）')
     parser.add_argument('--no-render', action='store_true',
                        help='评估时不渲染')
 
@@ -217,7 +217,7 @@ def setup_experiment_dirs(config: dict, experiment_name: str) -> dict:
     Returns:
         更新后的配置字典
     """
-    base_dir = Path('./experiments') / experiment_name
+    base_dir = Path('/root/autodl-tmp/experiments') / experiment_name
     base_dir.mkdir(parents=True, exist_ok=True)
 
     # 更新目录配置
@@ -279,7 +279,8 @@ def main():
     if args.update_target_per_episode:
         config['dqn']['update_target_per_episode'] = True
         print("🎯 已启用每局更新目标网络策略")
-    if hasattr(args, 'target_update_freq'):
+    # 仅当用户显式传入 --target-update-freq 时才覆盖配置
+    if '--target-update-freq' in sys.argv:
         config['dqn']['target_update_freq'] = args.target_update_freq
 
     # 固定使用DQN算法
@@ -369,6 +370,7 @@ def run_training(config: dict, args):
         height=config['env']['height'],
         max_episodes=config['training']['max_episodes'],
         max_steps_per_episode=config['training']['max_steps_per_episode'],
+        train_freq=config['training'].get('train_freq', 4),
         eval_freq=config['training']['eval_freq'],
         eval_episodes=config['training']['eval_episodes'],
         reward_type=config['reward']['type'],

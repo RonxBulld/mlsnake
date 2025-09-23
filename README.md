@@ -77,7 +77,6 @@ python3 -c "import torch; print(f'PyTorch版本: {torch.__version__}')"
 | `matplotlib` | >=3.5.0 | 数据可视化和绘图 |
 | `gymnasium` | >=0.26.0 | 强化学习环境标准接口 |
 | `pandas` | >=1.5.0 | 数据分析和处理 |
-| `opencv-python` | >=4.6.0 | 图像处理和视频生成 |
 | `py-spy` | >=0.3.14 | 性能分析和火焰图生成 |
 
 ### ✅ 验证安装
