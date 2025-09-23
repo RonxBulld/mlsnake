@@ -34,7 +34,7 @@ TRAINING_CONFIG = {
     # DQN参数（优化配置：Dueling + Double DQN + 改进探索）
     'dqn': {
         'memory_size': 100000,  # 更大的经验回放缓冲区
-        'batch_size': 4096,      # 降低批次大小，加快预热与更新
+        'batch_size': 128,      # 降低批次大小，加快预热与更新
         'gamma': 0.99,
         'learning_rate': 2e-4,  # 降低学习率，稳定训练
         'epsilon_start': 1.0,
