@@ -221,18 +221,6 @@ class AdvancedTrainingManager:
             'priority_memory_sizes': []  # 记录每轮优先经验池大小
         }
 
-        # Action记录相关
-        self.action_log_path = os.path.join(log_dir, 'action_log.txt')
-        self.action_mapping = {0: '←', 1: '→', 2: '↑'}  # 0:左转, 1:右转, 2:直行
-
-        # 初始化Action日志文件
-        try:
-            with open(self.action_log_path, 'w', encoding='utf-8') as f:
-                f.write("# 贪吃蛇AI Action记录日志\n")
-                f.write("# Action符号说明: ←=左转, →=右转, ↑=直行\n")
-                f.write("# 格式: Episode X: 分数=Y, 步数=Z, Actions=序列\n\n")
-        except Exception as e:
-            print(f"⚠️ 警告: 初始化Action日志文件失败: {e}")
 
         # 训练状态
         self.current_episode = 0
@@ -508,16 +496,10 @@ class AdvancedTrainingManager:
             'skipped_experiences': 0  # 记录该轮跳过的经验存储次数
         }
 
-        # 初始化Action记录
-        action_sequence = []
 
         for step in range(self.max_steps_per_episode):
             # 选择动作
             action = self.agent.select_action(obs)
-
-            # 记录Action
-            action_symbol = self.action_mapping.get(action, '?')
-            action_sequence.append(action_symbol)
 
             # 执行动作（使用SnakeEnv的标准step接口）
             next_obs, reward, terminated, truncated, info = self.env.step(action)
@@ -596,20 +578,7 @@ class AdvancedTrainingManager:
 
         self.total_steps += episode_stats['steps']
 
-        # 保存Action序列到日志文件
-        self._save_action_sequence_to_log(episode_stats['score'], episode_stats['steps'], action_sequence)
-
         return episode_stats
-
-    def _save_action_sequence_to_log(self, score: int, steps: int, action_sequence: List[str]):
-        """将Action序列保存到日志文件"""
-        try:
-            with open(self.action_log_path, 'a', encoding='utf-8') as f:
-                # 写入局数信息和Action序列
-                action_string = ''.join(action_sequence)
-                f.write(f"Episode {self.current_episode}: 分数={score}, 步数={steps}, Actions={action_string}\n")
-        except Exception as e:
-            print(f"⚠️ 警告: 保存Action日志失败: {e}")
 
     def _evaluate_agent(self) -> Dict[str, Any]:
         """评估代理性能 - 使用SnakeEnv"""
