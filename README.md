@@ -1,3 +1,45 @@
+## SOTA Data Pipeline (PyTorch)
+
+State-of-the-art input pipeline for training that produces pre-batched, pinned CPU tensors in DataLoader workers, and overlaps H2D copies with compute via a CUDA prefetcher.
+
+### Features
+- Pre-batched `IterableDataset` with pinned-memory ring buffer (zero redundant copies)
+- DataLoader passthrough (`batch_size=None`), `persistent_workers`, and `prefetch_factor`
+- Optional CUDA prefetcher to overlap H2D with compute
+- AMP (bf16/fp16), channels_last, optional `torch.compile`
+- DDP-ready sharding (works with `torchrun`)
+
+### Install
+```bash
+pip install -r requirements.txt
+```
+
+### Quick Start (CPU)
+```bash
+python scripts/train.py --num-batches 50 --num-workers 0 --device cpu
+```
+
+### Quick Start (Single GPU)
+```bash
+python scripts/train.py --num-batches 2000 --batch-size 64 --prefetch --producer-pinned --channels-last --amp bf16
+```
+
+### Distributed (DDP)
+```bash
+torchrun --nproc_per_node=8 scripts/train.py --num-batches 2000 --batch-size 64 --prefetch --producer-pinned --channels-last --amp bf16
+```
+
+### Tuning Tips
+- Set `--producer-pinned` to let the dataset allocate pinned buffers. Otherwise, use DataLoader `pin_memory`.
+- Start with `--num-workers 4 --prefetch-factor 4 --pool-size 8`, then tune by observing idle times.
+- Keep shapes static and use `--channels-last` with AMP on images.
+- Enable `--compile` on PyTorch 2.x for potential graph/tunable speedups.
+
+### Code Map
+- `src/sota_data_pipeline/producer.py`: `PinnedBatchPool`, `BatchedProducer`, `RandomBatchFiller`
+- `src/sota_data_pipeline/prefetcher.py`: `CUDAPrefetcher`
+- `scripts/train.py`: demo training entrypoint
+
 # 🐍 贪吃蛇AI训练框架 - CNN + 深度强化学习
 
 这是一个**完整且先进的**贪吃蛇游戏AI训练框架，结合**卷积神经网络(CNN)**和**深度强化学习(DRL)**技术，实现高性能的AI智能体。该框架采用模块化设计，提供了从数据预处理到模型部署的完整pipeline。
