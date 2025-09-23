@@ -79,6 +79,8 @@ def print_grid_curses(stdscr, grid, title="", start_y=0):
                 stdscr.addstr(y, 1 + col * 2, "██")
             elif cell == GameState.FOOD.value:
                 stdscr.addstr(y, 1 + col * 2, "🍎")
+            elif cell == GameState.WALL.value:
+                stdscr.addstr(y, 1 + col * 2, "▓▓")
 
         if 1 + grid_width * 2 < term_width:
             stdscr.addstr(y, 1 + grid_width * 2, "│")
@@ -133,7 +135,9 @@ class AdvancedTrainingManager:
         device: str = 'auto',
         log_dir: str = './logs',
         render: bool = False,
-        render_delay: float = 0.1,
+        render_delay: float = 0.05,
+        train_freq: int = 8,  # 每8步训练一次，优化GPU利用率
+        checkpoint_freq: int = 1000,  # 每1000轮保存一次模型
         **algorithm_kwargs
     ):
         """
@@ -154,6 +158,7 @@ class AdvancedTrainingManager:
             log_dir: 日志目录
             render: 是否渲染游戏界面
             render_delay: 渲染延时时间（秒）
+            train_freq: 训练频率，每N步训练一次（默认4，提高GPU利用率）
             **algorithm_kwargs: DQN算法参数
         """
         self.algorithm = algorithm
@@ -166,10 +171,15 @@ class AdvancedTrainingManager:
         self.device = device
         self.render = render
         self.render_delay = render_delay
+        self.train_freq = train_freq
+        self.checkpoint_freq = checkpoint_freq
 
         # 创建目录
         self.log_dir = log_dir
         os.makedirs(log_dir, exist_ok=True)
+        # 检查点目录
+        self.ckpt_dir = os.path.join(self.log_dir, 'checkpoints')
+        os.makedirs(self.ckpt_dir, exist_ok=True)
 
         # 创建Snake环境（使用标准Gymnasium接口）
         # 注意：当使用curses渲染时，我们不使用SnakeEnv的内置渲染，而是手动获取游戏状态进行渲染
@@ -207,7 +217,8 @@ class AdvancedTrainingManager:
             'epsilons': [],
             'eval_scores': [],  # 统一字段名称
             'eval_rewards': [],  # 统一字段名称
-            'skipped_experiences': []  # 记录每轮跳过的经验存储次数
+            'skipped_experiences': [],  # 记录每轮跳过的经验存储次数
+            'priority_memory_sizes': []  # 记录每轮优先经验池大小
         }
 
         # Action记录相关
@@ -236,11 +247,19 @@ class AdvancedTrainingManager:
 
     def _create_dqn_agent(self, kwargs: Dict[str, Any]) -> DQNAgent:
         """创建DQN代理"""
-        from .cnn_network import create_snake_cnn
+        from .end2end_network import create_snake_end2end
 
-        network = create_snake_cnn(
+        # 根据预处理器动态确定输入通道数
+        try:
+            out_shape = self.state_preprocessor.get_output_shape()
+            in_channels = int(out_shape[0]) if isinstance(out_shape, tuple) and len(out_shape) >= 1 else 22
+        except Exception:
+            in_channels = 22
+
+        network = create_snake_end2end(
             self.width, self.height,
-            num_actions=3
+            num_actions=3,
+            in_channels=in_channels
         )
 
         # 优化后的训练参数
@@ -252,8 +271,17 @@ class AdvancedTrainingManager:
             'epsilon_start': kwargs.get('epsilon_start', 1.0),
             'epsilon_end': kwargs.get('epsilon_end', 0.02),        # 更高的最终探索率
             'epsilon_decay': kwargs.get('epsilon_decay', 0.999),   # 更慢的探索衰减
+            'exploration_strategy': kwargs.get('exploration_strategy', 'epsilon_greedy'),
+            'boltzmann_temperature': kwargs.get('boltzmann_temperature', 0.8),
             'target_update_freq': kwargs.get('target_update_freq', 1000),  # 更频繁的目标网络更新
             'update_target_per_episode': kwargs.get('update_target_per_episode', False),  # 每局更新目标网络
+            'use_double_dqn': kwargs.get('use_double_dqn', True),
+            'min_replay_size': kwargs.get('min_replay_size', 0),
+            # PER 参数透传
+            'use_per': kwargs.get('use_per', False),
+            'per_alpha': kwargs.get('per_alpha', 0.6),
+            'per_beta': kwargs.get('per_beta', 0.4),
+            'per_beta_increment': kwargs.get('per_beta_increment', 1e-6),
         }
 
         return DQNAgent(
@@ -333,7 +361,7 @@ class AdvancedTrainingManager:
                 # 将游戏状态转换为网格
                 grid = state_to_grid(self.width, self.height,
                                    self.env.game_state.snake_body,
-                                   self.env.game_state.head,
+                                   self.env.game_state.snake_head,
                                    self.env.game_state.food)
                 return grid
             else:
@@ -405,6 +433,15 @@ class AdvancedTrainingManager:
                       f"ε: {getattr(self.agent, 'epsilon', 0):.3f} | "
                       f"用时: {elapsed_time/60:.1f}min{reason_info}")
 
+                # 调试：内存与采样健康度
+                if episode % 10 == 0:
+                    try:
+                        pm = len(self.agent.priority_memory) if hasattr(self.agent, 'priority_memory') else 0
+                        mem_len = len(self.agent.memory) if hasattr(self.agent, 'memory') else 0
+                        print(f"[DEBUG][episode] mem={mem_len} pm={pm} train_freq={self.train_freq} batch={getattr(self.agent, 'batch_size', '?')}")
+                    except Exception:
+                        pass
+
             # 定期评估
             if episode % self.eval_freq == 0:
                 eval_stats = self._evaluate_agent()
@@ -414,6 +451,13 @@ class AdvancedTrainingManager:
                 print(f"🔍 评估结果 | 平均分数: {eval_stats['mean_score']:4.1f} | "
                       f"最高分数: {eval_stats['max_score']} | "
                       f"评估轮数: {self.eval_episodes}")
+
+            # 周期性保存检查点（每checkpoint_freq轮）
+            if (episode + 1) % self.checkpoint_freq == 0:
+                try:
+                    self._save_checkpoint(episode + 1)
+                except Exception as e:
+                    print(f"⚠️ 警告: 保存检查点失败: {e}")
         training_time = time.time() - self.start_time
 
         # 清理curses环境
@@ -425,10 +469,36 @@ class AdvancedTrainingManager:
 
         return self.get_training_summary()
 
+    def _save_checkpoint(self, episode_index: int):
+        """保存当前模型检查点
+
+        Args:
+            episode_index: 当前完成的episode编号（从1开始）
+        """
+        # 构建文件名，包含episode编号与时间戳
+        timestamp = time.strftime('%Y%m%d-%H%M%S')
+        filename = f"ckpt_ep{episode_index:06d}_{timestamp}.pt"
+        filepath = os.path.join(self.ckpt_dir, filename)
+
+        if hasattr(self.agent, 'save'):
+            self.agent.save(filepath)
+            print(f"💾 已保存检查点: {filepath}")
+        else:
+            # 兜底保存，仅保存policy_net权重
+            try:
+                torch.save(self.agent.policy_net.state_dict(), filepath)
+                print(f"💾 已保存网络权重: {filepath}")
+            except Exception as e:
+                print(f"⚠️ 警告: 兜底保存失败: {e}")
+
     def _train_episode(self) -> Dict[str, Any]:
         """训练单个episode - 使用SnakeEnv"""
         # 重置环境
         obs, info = self.env.reset()
+
+        # 重置agent的episode状态
+        if hasattr(self.agent, 'reset_episode'):
+            self.agent.reset_episode()
 
         episode_stats = {
             'score': 0,
@@ -468,13 +538,15 @@ class AdvancedTrainingManager:
                     episode_stats['total_reward'], epsilon, recent_avg_score
                 )
 
-            # 存储经验（只有在step >= 4时才存储，确保状态历史完整）
+            # 存储经验（SnakeEnv在reset已填充4帧，安全从第0步开始）
             done = terminated or truncated
-            if episode_stats['steps'] >= 3:  # step从0开始，step=3表示第4步，状态历史包含t-3到t
-                self.agent.store_experience(obs, action, reward, next_obs, done)
-            else:
-                # 记录跳过的经验存储
-                episode_stats['skipped_experiences'] += 1
+            self.agent.store_experience(obs, action, reward, next_obs, done)
+
+            # 按训练频率进行训练更新（提高GPU利用率）
+            if hasattr(self.agent, 'train_step') and (episode_stats['steps'] + 1) % self.train_freq == 0:
+                step_loss = self.agent.train_step()
+                if step_loss is not None:
+                    episode_stats['loss'] = step_loss
 
             # 更新状态
             obs = next_obs
@@ -505,11 +577,14 @@ class AdvancedTrainingManager:
                 episode_stats['reason_desc'] = '达到最大步数'
                 break
 
-        # DQN算法在episode结束时训练
-        if hasattr(self.agent, 'train_step') and not hasattr(self.agent, 'reset_episode'):
-            loss = self.agent.train_step()
-            if loss:
-                episode_stats['loss'] = loss
+        # Episode结束时进行额外批量训练以提高GPU利用率
+        if hasattr(self.agent, 'train_step'):
+            # 在episode结束时进行额外的训练步骤
+            extra_train_steps = max(1, episode_stats['steps'] // 8)  # 根据episode长度决定额外训练次数
+            for _ in range(extra_train_steps):
+                extra_loss = self.agent.train_step()
+                if extra_loss is not None:
+                    episode_stats['loss'] = extra_loss  # 更新为最后一次训练的loss
 
         # 更新agent的episode计数
         if hasattr(self.agent, 'episodes'):
@@ -592,6 +667,10 @@ class AdvancedTrainingManager:
         # 记录epsilon（如果有的话）
         if hasattr(self.agent, 'epsilon'):
             self.training_stats['epsilons'].append(self.agent.epsilon)
+
+        # 记录优先经验池大小
+        if hasattr(self.agent, 'priority_memory'):
+            self.training_stats['priority_memory_sizes'].append(len(self.agent.priority_memory))
 
 
 

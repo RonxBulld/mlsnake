@@ -62,6 +62,7 @@ class Simple2DPreprocessor(StatePreprocessor):
     - 1: SNAKE_BODY (蛇身)
     - 2: SNAKE_HEAD (蛇头)
     - 3: FOOD (食物)
+    - 4: WALL (墙)
 
     输出形状: (4, height, width) - 4帧堆叠的二维网格
     输出范围: [0, 3] - 直接使用GameState枚举值，无归一化
@@ -81,7 +82,7 @@ class Simple2DPreprocessor(StatePreprocessor):
 
         Returns:
             四帧二维网格堆叠，形状 (4, height, width)
-            值范围 [0, 3] 对应 GameState 枚举值
+            值范围 [0, 4] 对应 GameState 枚举值（包含墙）
         """
         # 处理输入格式：如果是单帧状态，复制4次作为序列
         if isinstance(state_sequence, dict):
@@ -122,12 +123,84 @@ class Simple2DPreprocessor(StatePreprocessor):
             # 存储到对应的帧中
             frames[frame_idx] = grid.astype(np.float32)
 
+        # 归一化到[0,1]，原枚举值范围[0,4]
+        frames = frames / 4.0
         return torch.FloatTensor(frames)
 
     def get_output_shape(self) -> Tuple[int, ...]:
         return (4, self.height, self.width)
 
 
+
+
+class OneHotCoordPreprocessor(StatePreprocessor):
+    """
+    One-Hot + 坐标通道预处理器（端到端友好）
+
+    - 将每一帧的栅格值 (0..4) 转为5通道 one-hot（空/身/头/食/墙）
+    - 堆叠最近4帧 => 5×4=20通道
+    - 追加2个绝对坐标通道 (y_norm, x_norm) => 总通道数=22
+    - 输出范围均在[0,1]
+    - 帧顺序采用“最新在前”的排列，便于卷积优先关注近期信息
+    """
+
+    def __init__(self, width: int, height: int):
+        super().__init__(width, height)
+
+    def preprocess(self, state_sequence: Union[Dict[str, Any], List[Dict[str, Any]]]) -> torch.Tensor:
+        # 处理输入格式
+        if isinstance(state_sequence, dict):
+            state_sequence = [state_sequence] * 4
+        elif isinstance(state_sequence, list):
+            if len(state_sequence) < 4:
+                last_state = state_sequence[-1] if state_sequence else {}
+                while len(state_sequence) < 4:
+                    state_sequence.insert(0, last_state)
+            elif len(state_sequence) > 4:
+                state_sequence = state_sequence[-4:]
+
+        num_classes = 5  # EMPTY/BODY/HEAD/FOOD/WALL
+        frames_onehot = np.zeros((num_classes * 4, self.height, self.width), dtype=np.float32)
+
+        # 帧顺序：最新在前（与Simple2DPreprocessor一致的时序意识）
+        for frame_offset, state in enumerate(reversed(state_sequence)):
+            if not isinstance(state, dict):
+                continue
+
+            snake_body = state.get('snake_body', [])
+            snake_head = state.get('snake_head')
+            food = state.get('food')
+
+            grid = state_to_grid(
+                width=self.width,
+                height=self.height,
+                snake_body=snake_body,
+                snake_head=snake_head,
+                food=food
+            )
+
+            # one-hot 编码
+            start = frame_offset * num_classes
+            for cls_idx in range(num_classes):
+                frames_onehot[start + cls_idx] = (grid == cls_idx).astype(np.float32)
+
+        # 坐标通道（绝对位置编码），范围[0,1]
+        y_coords = np.linspace(0.0, 1.0, self.height, dtype=np.float32).reshape(self.height, 1)
+        y_channel = np.repeat(y_coords, self.width, axis=1)
+        x_coords = np.linspace(0.0, 1.0, self.width, dtype=np.float32).reshape(1, self.width)
+        x_channel = np.repeat(x_coords, self.height, axis=0)
+
+        # 拼接为 (20+2, H, W)
+        output = np.concatenate([
+            frames_onehot,
+            y_channel[None, ...],
+            x_channel[None, ...]
+        ], axis=0)
+
+        return torch.from_numpy(output.astype(np.float32))
+
+    def get_output_shape(self) -> Tuple[int, ...]:
+        return (22, self.height, self.width)
 
 
 # 预处理器工厂函数
@@ -138,7 +211,8 @@ def create_preprocessor(preprocessor_type: str, width: int, height: int,
 
     Args:
         preprocessor_type: 预处理器类型
-            - 'simple': 简单二维网格预处理器（推荐）
+            - 'simple': 简单二维网格预处理器
+            - 'onehot_coord': one-hot + 坐标通道预处理器（端到端推荐）
         width: 游戏区域宽度
         height: 游戏区域高度
         **kwargs: 额外参数（已废弃，不再使用）
@@ -148,6 +222,8 @@ def create_preprocessor(preprocessor_type: str, width: int, height: int,
     """
     if preprocessor_type == 'simple':
         return Simple2DPreprocessor(width, height)
+    if preprocessor_type == 'onehot_coord':
+        return OneHotCoordPreprocessor(width, height)
     else:
         # 为了向后兼容，如果使用其他类型，统一使用simple
         print(f"警告: 预处理器类型 '{preprocessor_type}' 已废弃，使用 'simple' 类型")

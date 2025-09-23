@@ -9,7 +9,6 @@ import numpy as np
 import gymnasium as gym
 from gymnasium import spaces
 from typing import Dict, Any, Tuple, Optional, Union
-import cv2
 
 from snake_core import (
     create_initial_state, snake_game_step, generate_random_food,
@@ -17,22 +16,6 @@ from snake_core import (
 )
 from .reward_function import create_reward_function
 from .state_preprocessing import create_preprocessor
-
-
-def _has_gui_support() -> bool:
-    """
-    检测OpenCV是否支持GUI功能
-
-    Returns:
-        bool: 如果支持GUI功能返回True，否则返回False
-    """
-    try:
-        # 尝试调用一个需要GUI支持的函数
-        cv2.namedWindow('test', cv2.WINDOW_NORMAL)
-        cv2.destroyWindow('test')
-        return True
-    except cv2.error:
-        return False
 
 
 class SnakeEnv(gym.Env):
@@ -76,6 +59,9 @@ class SnakeEnv(gym.Env):
         self.max_steps = max_steps
         self.current_step = 0
 
+        # 读取环境级参数（从kwargs中提取，默认为200），其余传递给奖励函数配置
+        self.max_starvation_steps = kwargs.pop('max_starvation_steps', 200)
+
         # 创建奖励函数和预处理器
         self.reward_function = create_reward_function(reward_type, kwargs)
         self.preprocessor = create_preprocessor(preprocessor_type, width, height)
@@ -86,19 +72,17 @@ class SnakeEnv(gym.Env):
 
         # 定义观察空间：根据预处理器类型确定
         obs_shape = self.preprocessor.get_output_shape()
+        # 预处理后输入已归一化至[0,1]
         self.observation_space = spaces.Box(
             low=0.0,
-            high=3.0,  # GameState枚举值范围 [0, 3]
+            high=1.0,
             shape=obs_shape,
             dtype=np.float32
         )
 
         # 渲染设置
         self.render_mode = render_mode
-        self.screen = None
-
-        # 检测OpenCV GUI支持
-        self._gui_supported = _has_gui_support()
+        # 不使用图形窗口，human 模式将退化为 ansi 文本渲染
 
         # 游戏状态
         self.game_state = None  # GameStateTuple
@@ -116,7 +100,8 @@ class SnakeEnv(gym.Env):
             GameState.EMPTY.value: (0, 0, 0),        # 黑色 - 空地
             GameState.SNAKE_BODY.value: (0, 255, 0),  # 绿色 - 蛇身
             GameState.SNAKE_HEAD.value: (0, 128, 0),  # 深绿 - 蛇头
-            GameState.FOOD.value: (0, 0, 255)         # 红色 - 食物
+            GameState.FOOD.value: (0, 0, 255),        # 红色 - 食物
+            GameState.WALL.value: (128, 128, 128)     # 灰色 - 墙
         }
 
     def reset(self, *, seed: Optional[int] = None, options: Optional[Dict[str, Any]] = None) -> Tuple[np.ndarray, Dict[str, Any]]:
@@ -202,7 +187,7 @@ class SnakeEnv(gym.Env):
             steps=self.current_step,
             score=self.score,
             last_food_steps=self.last_food_steps,
-            max_starvation_steps=200
+            max_starvation_steps=self.max_starvation_steps
         )
 
         # 更新方向
@@ -244,7 +229,8 @@ class SnakeEnv(gym.Env):
             'food': new_state.food,
             'width': self.width,
             'height': self.height,
-            'steps': self.current_step
+            'steps': self.current_step,
+            'action': action  # 将当前动作传递给奖励函数以启用重复动作惩罚
         }
         reward = self.reward_function.calculate_reward(reward_info)
         # print(f"奖励: {reward}({self.total_reward}->{self.total_reward + reward})")
@@ -313,34 +299,21 @@ class SnakeEnv(gym.Env):
                 color = self.colors.get(value, (255, 255, 255))  # 默认白色
                 image[y, x] = color
 
-        # 放大图像便于查看
+        # 放大图像便于查看（最近邻，无需外部依赖）
         scale_factor = 20
-        image = cv2.resize(image, (self.width * scale_factor, self.height * scale_factor),
-                          interpolation=cv2.INTER_NEAREST)
+        image = np.repeat(np.repeat(image, scale_factor, axis=0), scale_factor, axis=1)
 
-        if self.render_mode == 'human':
-            if not self._gui_supported:
-                # 如果不支持GUI，自动切换到ansi模式
-                print("警告: OpenCV不支持GUI功能，自动切换到文本渲染模式")
-                self.render_mode = 'ansi'
-            else:
-                if self.screen is None:
-                    cv2.namedWindow('Snake Game', cv2.WINDOW_NORMAL)
-                    self.screen = True
-
-                cv2.imshow('Snake Game', image)
-                cv2.waitKey(100)  # 等待100ms
-
-        elif self.render_mode == 'rgb_array':
+        if self.render_mode == 'rgb_array':
             return image
 
-        elif self.render_mode == 'ansi':
-            # 文本渲染
+        # human 与 ansi 模式统一使用文本渲染
+        if self.render_mode in ('human', 'ansi'):
             symbols = {
                 GameState.EMPTY.value: ' ',
                 GameState.SNAKE_BODY.value: '█',
                 GameState.SNAKE_HEAD.value: '●',
-                GameState.FOOD.value: '🍎'
+                GameState.FOOD.value: '🍎',
+                GameState.WALL.value: '▓'
             }
 
             print("\n" + "="*50)
@@ -354,9 +327,7 @@ class SnakeEnv(gym.Env):
 
     def close(self):
         """关闭环境"""
-        if self.screen is not None and self._gui_supported:
-            cv2.destroyAllWindows()
-            self.screen = None
+        # 无窗口资源可关闭
 
     def get_state_info(self) -> Dict[str, Any]:
         """
@@ -446,7 +417,8 @@ class SnakeEnvPixel(gym.Env):
             GameState.EMPTY.value: (0, 0, 0),        # 黑色 - 空地
             GameState.SNAKE_BODY.value: (0, 255, 0),  # 亮绿 - 蛇身
             GameState.SNAKE_HEAD.value: (0, 128, 0),  # 深绿 - 蛇头
-            GameState.FOOD.value: (255, 0, 0)         # 亮红 - 食物
+            GameState.FOOD.value: (255, 0, 0),        # 亮红 - 食物
+            GameState.WALL.value: (128, 128, 128)     # 灰色 - 墙
         }
 
     def reset(self, *, seed: Optional[int] = None, options: Optional[Dict[str, Any]] = None) -> Tuple[np.ndarray, Dict[str, Any]]:
@@ -495,9 +467,8 @@ class SnakeEnvPixel(gym.Env):
                 color = self.colors.get(value, (255, 255, 255))  # 默认白色
                 image[y, x] = color
 
-        # 放大到像素尺寸
-        image = cv2.resize(image, (self.width * self.pixel_size, self.height * self.pixel_size),
-                          interpolation=cv2.INTER_NEAREST)
+        # 放大到像素尺寸（最近邻，无需外部依赖）
+        image = np.repeat(np.repeat(image, self.pixel_size, axis=0), self.pixel_size, axis=1)
 
         return image
 

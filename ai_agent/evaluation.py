@@ -9,7 +9,6 @@
 """
 
 import os
-os.environ['QT_QPA_PLATFORM'] = 'offscreen'
 
 import torch
 import numpy as np
@@ -40,11 +39,7 @@ try:
 except ImportError:
     HAS_SEABORN = False
 
-try:
-    import cv2
-    HAS_CV2 = True
-except ImportError:
-    HAS_CV2 = False
+HAS_CV2 = False  # 已移除对OpenCV的依赖
 
 from .snake_env import SnakeEnv, SnakeEnvPixel
 from .dqn_agent import DQNAgent
@@ -380,35 +375,25 @@ class ModelEvaluator:
         fps: int = 10
     ):
         """
-        从帧序列创建游戏视频
+        从帧序列创建游戏视频（OpenCV已移除）。
 
-        Args:
-            frames: 帧列表
-            save_path: 保存路径
-            fps: 帧率
+        当前实现禁用视频直接导出，建议改为保存帧序列或使用 imageio 等库。
         """
         if not frames:
             print("没有帧数据，无法创建视频")
             return
 
-        # 确保保存目录存在
-        os.makedirs(os.path.dirname(save_path), exist_ok=True)
+        # 回退方案：保存为图像序列目录
+        base_dir = os.path.splitext(save_path)[0] + "_frames"
+        os.makedirs(base_dir, exist_ok=True)
 
-        # 获取帧尺寸
-        height, width = frames[0].shape[:2]
-
-        # 创建视频写入器
-        fourcc = cv2.VideoWriter_fourcc(*'mp4v')
-        video_writer = cv2.VideoWriter(save_path, fourcc, fps, (width, height))
-
-        for frame in frames:
-            # 确保帧格式正确
+        for idx, frame in enumerate(frames):
             if frame.dtype != np.uint8:
                 frame = (frame * 255).astype(np.uint8)
-            video_writer.write(frame)
+            # 使用 matplotlib 保存为 PNG，避免引入新依赖
+            plt.imsave(os.path.join(base_dir, f"frame_{idx:05d}.png"), frame)
 
-        video_writer.release()
-        print(f"游戏视频已保存到: {save_path}")
+        print(f"已保存帧序列到: {base_dir} (fps={fps})")
 
 
 class TrainingVisualizer:
