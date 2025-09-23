@@ -291,7 +291,15 @@ class DQNAgent:
             next_state: 下一状态
             done: 是否结束
         """
-        experience = Experience(state, action, reward, next_state, done)
+        # 预转换为CPU张量，避免在采样时重复转换和占用GPU显存
+        state_tensor = self._preprocess_state(state)
+        if isinstance(state_tensor, torch.Tensor):
+            state_tensor = state_tensor.detach().to('cpu')
+        next_state_tensor = self._preprocess_state(next_state)
+        if isinstance(next_state_tensor, torch.Tensor):
+            next_state_tensor = next_state_tensor.detach().to('cpu')
+
+        experience = Experience(state_tensor, action, reward, next_state_tensor, done)
 
         # 存储到普通经验池
         if isinstance(self.memory, PrioritizedReplayBuffer):

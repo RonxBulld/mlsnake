@@ -72,11 +72,11 @@ class SnakeEnv(gym.Env):
 
         # 定义观察空间：根据预处理器类型确定
         obs_shape = self.preprocessor.get_output_shape()
-        # 预处理后输入已归一化至[0,1]
+        # 预处理后输入已归一化至[0,1]；环境直接返回带批次维度 (1, C, H, W)
         self.observation_space = spaces.Box(
             low=0.0,
             high=1.0,
-            shape=obs_shape,
+            shape=(1,) + obs_shape,
             dtype=np.float32
         )
 
@@ -273,7 +273,13 @@ class SnakeEnv(gym.Env):
         # 使用预处理器处理四帧状态序列
         observation = self.preprocessor.preprocess(self.state_history)
 
-        return observation.numpy()
+        # 转换为 numpy 并添加批次维度 -> (1, C, H, W)
+        obs_np = observation.numpy()
+        if obs_np.dtype != np.float32:
+            obs_np = obs_np.astype(np.float32)
+        obs_np = np.expand_dims(obs_np, axis=0)
+
+        return obs_np
 
     def render(self) -> Optional[np.ndarray]:
         """
