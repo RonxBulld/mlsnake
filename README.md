@@ -16,17 +16,17 @@ pip install -r requirements.txt
 
 ### Quick Start (CPU)
 ```bash
-python scripts/train.py --num-batches 50 --num-workers 0 --device cpu
+python train.py --num-batches 50 --num-workers 0 --device cpu
 ```
 
 ### Quick Start (Single GPU)
 ```bash
-python scripts/train.py --num-batches 2000 --batch-size 64 --prefetch --producer-pinned --channels-last --amp bf16
+python train.py --num-batches 2000 --batch-size 64 --prefetch --producer-pinned --channels-last --amp bf16
 ```
 
 ### Distributed (DDP)
 ```bash
-torchrun --nproc_per_node=8 scripts/train.py --num-batches 2000 --batch-size 64 --prefetch --producer-pinned --channels-last --amp bf16
+torchrun --nproc_per_node=8 train.py --num-batches 2000 --batch-size 64 --prefetch --producer-pinned --channels-last --amp bf16
 ```
 
 ### Tuning Tips
@@ -38,7 +38,7 @@ torchrun --nproc_per_node=8 scripts/train.py --num-batches 2000 --batch-size 64 
 ### Code Map
 - `src/sota_data_pipeline/producer.py`: `PinnedBatchPool`, `BatchedProducer`, `RandomBatchFiller`
 - `src/sota_data_pipeline/prefetcher.py`: `CUDAPrefetcher`
-- `scripts/train.py`: demo training entrypoint
+- `train.py`: demo training entrypoint
 
 # 🐍 贪吃蛇AI训练框架 - CNN + 深度强化学习
 
