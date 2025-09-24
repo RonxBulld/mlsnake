@@ -159,12 +159,17 @@ def parse_args():
     parser.add_argument('--experiment-name', type=str, default='experiment',
                        help='实验名称，用于创建子目录')
 
+    parser.add_argument('--experiments-dir', type=str,
+                       help='实验根目录路径（默认: /root/autodl-tmp/experiments）')
+
     parser.add_argument('--max-episodes', type=int,
                        help='覆盖配置中的最大训练轮数')
     parser.add_argument('--width', type=int,
                        help='覆盖配置中的游戏宽度')
     parser.add_argument('--height', type=int,
                        help='覆盖配置中的游戏高度')
+    parser.add_argument('--batch-size', type=int,
+                       help='覆盖配置中的批次大小')
 
 
     parser.add_argument('--eval-only', action='store_true',
@@ -206,18 +211,21 @@ def parse_args():
     return parser.parse_args()
 
 
-def setup_experiment_dirs(config: dict, experiment_name: str) -> dict:
+def setup_experiment_dirs(config: dict, experiment_name: str, experiments_dir: Optional[str] = None) -> dict:
     """
     设置实验目录
 
     Args:
         config: 配置字典
         experiment_name: 实验名称
+        experiments_dir: 实验根目录路径，默认为 '/root/autodl-tmp/experiments'
 
     Returns:
         更新后的配置字典
     """
-    base_dir = Path('/root/autodl-tmp/experiments') / experiment_name
+    if experiments_dir is None:
+        experiments_dir = '/root/autodl-tmp/experiments'
+    base_dir = Path(experiments_dir) / experiment_name
     base_dir.mkdir(parents=True, exist_ok=True)
 
     # 更新目录配置
@@ -274,6 +282,8 @@ def main():
         config['env']['width'] = args.width
     if args.height:
         config['env']['height'] = args.height
+    if args.batch_size:
+        config['dqn']['batch_size'] = args.batch_size
 
     # 覆盖目标网络更新参数
     if args.update_target_per_episode:
@@ -287,7 +297,7 @@ def main():
     config['algorithm'] = 'dqn'
 
     # 设置实验目录
-    config = setup_experiment_dirs(config, args.experiment_name)
+    config = setup_experiment_dirs(config, args.experiment_name, args.experiments_dir)
 
 
     # 保存配置
