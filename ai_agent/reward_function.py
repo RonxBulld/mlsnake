@@ -65,10 +65,10 @@ class SimplifiedRewardFunction(RewardFunction):
     简化奖励函数
 
     完全简化的奖励设计，只考虑四个基本情况：
-    - 吃到食物: +100
-    - 死亡: -100
-    - 靠近食物: +0.1
-    - 距离不变或远离: -0.1
+    - 吃到食物: +100 × 蛇身体长度（含蛇头）
+    - 死亡: -100 × 蛇身体长度（含蛇头）
+    - 靠近食物: +1.1 × 蛇身体长度
+    - 距离不变或远离: -0.9 × 蛇身体长度
     """
 
     def __init__(self, config: Optional[Dict[str, Any]] = None):
@@ -77,8 +77,8 @@ class SimplifiedRewardFunction(RewardFunction):
         default_config = {
             'food_reward': 100.0,      # 吃食物奖励
             'death_penalty': -100.0,   # 死亡惩罚
-            'closer_reward': 0,      # 靠近食物奖励
-            'farther_penalty': 0,   # 距离不变或远离惩罚
+            'closer_reward': 1.1,      # 靠近食物奖励（基数），最终乘以蛇长
+            'farther_penalty': -0.9,   # 距离不变或远离惩罚（基数），最终乘以蛇长
         }
 
         self.config.update(default_config)
@@ -120,13 +120,17 @@ class SimplifiedRewardFunction(RewardFunction):
         game_over = state_info.get('game_over', False)
         if game_over:
             self.previous_distance = None  # 重置距离
-            return self.config['death_penalty']
+            snake_body = state_info.get('snake_body') or []
+            snake_length = len(snake_body) + 1  # 蛇身段数 + 蛇头
+            return -100.0 * snake_length
 
         # 吃食物奖励
         ate_food = state_info.get('ate_food', False)
         if ate_food:
             self.previous_distance = None  # 重置距离
-            return self.config['food_reward']
+            snake_body = state_info.get('snake_body') or []
+            snake_length = len(snake_body) + 1
+            return 100.0 * snake_length
 
         # 计算距离变化
         snake_head = state_info.get('snake_head')
@@ -138,12 +142,16 @@ class SimplifiedRewardFunction(RewardFunction):
             if self.previous_distance is not None:
                 distance_change = self.previous_distance - current_distance
 
+                # 依据蛇长缩放微奖励
+                snake_body = state_info.get('snake_body') or []
+                snake_length = len(snake_body) + 1
+
                 if distance_change > 0:
                     # 距离变近（靠近食物）
-                    reward = self.config['closer_reward']
+                    reward = self.config['closer_reward'] * snake_length
                 else:
                     # 距离不变或变远
-                    reward = self.config['farther_penalty']
+                    reward = self.config['farther_penalty'] * snake_length
 
                 self.previous_distance = current_distance
                 return reward
@@ -151,9 +159,10 @@ class SimplifiedRewardFunction(RewardFunction):
             # 第一次计算距离，只记录，不给奖励
             self.previous_distance = current_distance
 
-        # 默认情况（没有足够信息计算距离变化）
-        return self.config['farther_penalty']
-
+        # 默认情况（没有足够信息计算距离变化），按蛇长缩放回退惩罚
+        snake_body = state_info.get('snake_body') or []
+        snake_length = len(snake_body) + 1
+        return self.config['farther_penalty'] * snake_length
 
 class ImprovedRewardFunction(RewardFunction):
     """
