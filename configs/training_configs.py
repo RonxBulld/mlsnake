@@ -47,7 +47,7 @@ TRAINING_CONFIG = {
         'use_double_dqn': True,
         'min_replay_size': 512,   # 降低预热门槛，尽快启动训练
         # 调试日志
-        'debug': True,
+        'debug': False,
         'debug_log_freq': 200,
         # PER（优先经验回放）参数
         'use_per': True,
@@ -58,18 +58,8 @@ TRAINING_CONFIG = {
 
     # 奖励函数
     'reward': {
-        'type': 'improved',  # 使用改进奖励函数
+        'type': 'simplified',  # 使用改进奖励函数
         'config': {
-            'food_reward': 100.0,        # 吃食物奖励
-            'death_penalty': -100.0,     # 死亡惩罚
-            'closer_reward': 2.0,        # 靠近奖励
-            'farther_penalty': -0.3,     # 降低远离惩罚
-            'survival_reward': 0.1,      # 降低生存奖励
-            'action_repeat_penalty': -0.3, # 减轻重复惩罚幅度
-            'max_repeat_window': 5,      # 扩大重复检测窗口
-            'max_starvation_steps': 250,  # 收紧饥饿步数，加速反馈
-            # 奖励函数调试日志
-            'debug': False,
         },
     },
 
