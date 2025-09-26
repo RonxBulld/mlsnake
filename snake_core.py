@@ -7,6 +7,7 @@
 - GameStateTuple.head: 蛇头位置属性（推荐使用，等于snake_body[0]）
 - GameStateTuple.snake_head: 蛇头位置属性（向后兼容，等于snake_body[0]）
 - GameStateTuple.food: 食物位置，如果为None表示需要重新生成
+- GameStateTuple.walls: 墙体（障碍物）坐标列表，蛇头与任一墙体坐标重合即视为撞墙
 
 重要约定：
 - snake_body[0] 即为蛇头位置
@@ -15,7 +16,7 @@
 
 import numpy as np
 import random
-from typing import List, Tuple, Dict, Optional, Union, NamedTuple
+from typing import Iterable, List, Tuple, Dict, Optional, Union, NamedTuple
 from enum import Enum
 
 # 坐标点类
@@ -137,6 +138,7 @@ class GameStateTuple(NamedTuple):
     Attributes:
         snake_body: 蛇身坐标列表，从蛇头到蛇尾的顺序，snake_body[0]即为蛇头位置
         food: 食物坐标Point对象，如果为None表示需要重新生成
+        walls: 墙体（障碍物）坐标序列，蛇头与其中任一元素重合即判定撞墙
 
     Properties:
         head: 蛇头位置（推荐使用，等于snake_body[0]）
@@ -144,6 +146,7 @@ class GameStateTuple(NamedTuple):
     """
     snake_body: List[Point]
     food: Optional[Point]
+    walls: Tuple[Point, ...] = ()
 
     @property
     def snake_head(self) -> Point:
@@ -244,7 +247,8 @@ def get_new_head_position(head: Point, direction: str) -> Point:
 
 
 def check_collision(head: Point, body: List[Point],
-                   width: int, height: int) -> Tuple[bool, Optional[str]]:
+                   width: int, height: int,
+                   walls: Optional[Iterable[Union[Point, Tuple[int, int]]]] = None) -> Tuple[bool, Optional[str]]:
     """
     检查蛇头是否发生碰撞
 
@@ -253,6 +257,7 @@ def check_collision(head: Point, body: List[Point],
         body: 蛇身坐标列表（Point对象）
         width: 游戏区域宽度
         height: 游戏区域高度
+        walls: 额外的墙体坐标序列（Point或(x,y)元组），蛇头与其中任一坐标重合即视为撞墙
 
     Returns:
         (是否碰撞, 碰撞类型)
@@ -280,6 +285,17 @@ def check_collision(head: Point, body: List[Point],
         if not isinstance(segment, Point):
             raise TypeError(f"body[{i}]必须是Point对象，得到{type(segment)}")
 
+    # 将墙体转换为集合以便快速查找
+    wall_set: set[Point] = set()
+    if walls is not None:
+        for i, wall in enumerate(walls):
+            if isinstance(wall, Point):
+                wall_set.add(wall)
+            elif isinstance(wall, tuple) and len(wall) == 2 and all(isinstance(coord, int) for coord in wall):
+                wall_set.add(Point(*wall))
+            else:
+                raise TypeError(f"walls[{i}]必须是Point对象或(x,y)整型元组，得到{type(wall)}")
+
     # 检查越界（仍保留）
     if head.x < 0 or head.x >= width or head.y < 0 or head.y >= height:
         return True, 'hit_wall'
@@ -287,6 +303,10 @@ def check_collision(head: Point, body: List[Point],
     # 检查撞到外圈墙（新增：最外一圈为墙）
     # 可玩的有效区域为 [1, width-2] × [1, height-2]
     if head.x == 0 or head.x == width - 1 or head.y == 0 or head.y == height - 1:
+        return True, 'hit_wall'
+
+    # 检查撞到任意墙体
+    if head in wall_set:
         return True, 'hit_wall'
 
     # 检查撞到蛇身
@@ -405,7 +425,7 @@ def snake_game_step(
     ate_food = (snake_head == food) or (new_head == food)
 
     # 4. 检查碰撞（注意：吃食物优先于碰撞检查）
-    collision, collision_reason = check_collision(new_head, snake_body, width, height)
+    collision, collision_reason = check_collision(new_head, snake_body, width, height, state.walls)
     if collision:
         # 返回当前状态，游戏结束
         return state, True, collision_reason
@@ -430,11 +450,11 @@ def snake_game_step(
     # 6. 检查长时间未进食
     if new_last_food_steps >= max_starvation_steps:
         # 创建新的游戏状态
-        new_state = GameStateTuple(snake_body=new_body, food=new_food)
+        new_state = GameStateTuple(snake_body=new_body, food=new_food, walls=state.walls)
         return new_state, True, 'starvation'
 
     # 7. 返回新的游戏状态
-    new_state = GameStateTuple(snake_body=new_body, food=new_food)
+    new_state = GameStateTuple(snake_body=new_body, food=new_food, walls=state.walls)
     return new_state, False, None
 
 
@@ -465,9 +485,12 @@ def generate_random_food(state: GameStateTuple, width: int, height: int) -> Poin
 
     # 计算被占用的位置
     occupied = set()
+    # 添加蛇身（包含蛇头）
     if state.snake_body:
         occupied.update(state.snake_body)
-    occupied.add(state.head)
+    # 添加墙壁
+    if state.walls:
+        occupied.update(state.walls)
 
     available_positions = []
 
@@ -489,13 +512,15 @@ def generate_random_food(state: GameStateTuple, width: int, height: int) -> Poin
     return random.choice(available_positions)
 
 
-def create_initial_state(width: int = 20, height: int = 20) -> GameStateTuple:
+def create_initial_state(width: int = 20, height: int = 20,
+                        walls: Optional[Iterable[Union[Point, Tuple[int, int]]]] = None) -> GameStateTuple:
     """
     创建初始游戏状态，返回游戏状态元组
 
     Args:
         width: 游戏区域宽度
         height: 游戏区域高度
+        walls: 墙体（障碍物）坐标序列，支持Point或(x,y)整数元组
 
     Returns:
         初始游戏状态元组，包含蛇身、蛇头、食物的坐标
@@ -512,15 +537,45 @@ def create_initial_state(width: int = 20, height: int = 20) -> GameStateTuple:
     snake_head = Point(width // 2, height // 2)
     snake_body = [snake_head]  # 蛇身包含蛇头作为第一个元素，snake_body[0]即为蛇头位置
 
+    # 默认创建外圈墙壁
+    wall_list = []
+
+    # 对于大于1x1的网格，创建外圈墙壁
+    if width > 1 and height > 1:
+        # 顶部墙壁
+        for x in range(width):
+            wall_list.append(Point(x, 0))
+        # 底部墙壁
+        for x in range(width):
+            wall_list.append(Point(x, height - 1))
+        # 左侧墙壁（排除角，已经在顶部/底部包含）
+        for y in range(1, height - 1):
+            wall_list.append(Point(0, y))
+        # 右侧墙壁（排除角，已经在顶部/底部包含）
+        for y in range(1, height - 1):
+            wall_list.append(Point(width - 1, y))
+
+    # 添加用户指定的额外墙壁
+    if walls is not None:
+        for i, wall in enumerate(walls):
+            if isinstance(wall, Point):
+                wall_list.append(wall)
+            elif isinstance(wall, tuple) and len(wall) == 2 and all(isinstance(coord, int) for coord in wall):
+                wall_list.append(Point(*wall))
+            else:
+                raise TypeError(f"walls[{i}]必须是Point对象或(x,y)整型元组，得到{type(wall)}")
+
+    wall_points = tuple(wall_list)
+
     # 对于1x1网格，食物必须在蛇头位置
     if width == 1 and height == 1:
         food = snake_head
     else:
         # 创建临时状态来生成食物位置
-        temp_state = GameStateTuple(snake_body=snake_body, food=Point(0, 0))
+        temp_state = GameStateTuple(snake_body=snake_body, food=Point(0, 0), walls=wall_points)
         food = generate_random_food(temp_state, width, height)
 
-    return GameStateTuple(snake_body=snake_body, food=food)
+    return GameStateTuple(snake_body=snake_body, food=food, walls=wall_points)
 
 
 # 使用示例
@@ -610,7 +665,8 @@ if __name__ == "__main__":
 
 
 def state_to_grid(width: int, height: int, snake_body: List[Union[Point, Tuple[int, int]]],
-                   snake_head: Union[Point, Tuple[int, int]], food: Union[Point, Tuple[int, int], None]) -> np.ndarray:
+                   snake_head: Union[Point, Tuple[int, int]], food: Union[Point, Tuple[int, int], None],
+                   walls: Optional[Iterable[Union[Point, Tuple[int, int]]]] = None) -> np.ndarray:
     """
     将游戏状态转换为二维网格表示
 
@@ -637,8 +693,9 @@ def state_to_grid(width: int, height: int, snake_body: List[Union[Point, Tuple[i
     # 创建空的网格
     grid = np.zeros((height, width), dtype=np.int32)
 
-    # 先绘制外圈墙
-    if height >= 1 and width >= 1:
+    # 只有当没有显式传入墙壁时，才自动绘制外圈墙（保持向后兼容性）
+    # 1x1网格除外，因为没有边界墙的概念
+    if (walls is None or len(list(walls)) == 0) and height > 1 and width > 1:
         # 顶部与底部
         grid[0, :] = GameState.WALL.value
         grid[height - 1, :] = GameState.WALL.value
@@ -681,17 +738,25 @@ def state_to_grid(width: int, height: int, snake_body: List[Union[Point, Tuple[i
     if snake_head is not None:
         x, y = to_coords(snake_head)
         # 蛇头只允许在可玩区域
-        if 0 < x < width - 1 and 0 < y < height - 1:
+        # 蛇头在可玩区域或1x1网格
+        if (0 < x < width - 1 and 0 < y < height - 1) or (width == 1 and height == 1):
             grid[y, x] = GameState.SNAKE_HEAD.value
 
     # 设置食物（不会覆盖蛇头位置）
     if food is not None:
         x, y = to_coords(food)
-        # 食物只允许在可玩区域
-        if 0 < x < width - 1 and 0 < y < height - 1:
-            # 如果食物位置与蛇头位置相同，不设置食物（蛇头优先）
-            if not (snake_head is not None and (x, y) == to_coords(snake_head)):
+        # 食物在可玩区域或1x1网格
+        if (0 < x < width - 1 and 0 < y < height - 1) or (width == 1 and height == 1):
+            # 在1x1网格中，食物优先于蛇头
+            if (width == 1 and height == 1) or not (snake_head is not None and (x, y) == to_coords(snake_head)):
                 grid[y, x] = GameState.FOOD.value
+
+    # 设置墙体（覆盖蛇身/食物的优先级更高）
+    if walls:
+        for wall in walls:
+            x, y = to_coords(wall)
+            if 0 <= x < width and 0 <= y < height:
+                grid[y, x] = GameState.WALL.value
 
     return grid
 
@@ -754,8 +819,8 @@ def grid_to_state(grid: np.ndarray) -> Tuple[List[Point], Point, Optional[Point]
         if snake_head not in snake_body:
             snake_body.insert(0, snake_head)
 
-    # 处理食物重叠：如果蛇头位置覆盖了食物位置，返回food=None
-    if snake_head is not None and food is not None and snake_head == food:
+    # 处理食物重叠：如果蛇头位置覆盖了食物位置，在1x1网格中仍返回食物，否则返回None
+    if snake_head is not None and food is not None and snake_head == food and not (height == 1 and width == 1):
         food = None
 
     return snake_body, snake_head, food
