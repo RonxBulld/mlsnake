@@ -160,7 +160,7 @@ def parse_args():
                        help='实验名称，用于创建子目录')
 
     parser.add_argument('--experiments-dir', type=str,
-                       help='实验根目录路径（默认: /root/autodl-tmp/experiments）')
+                       help='实验根目录路径（默认: ./experiments）')
 
     parser.add_argument('--max-episodes', type=int,
                        help='覆盖配置中的最大训练轮数')
@@ -218,13 +218,13 @@ def setup_experiment_dirs(config: dict, experiment_name: str, experiments_dir: O
     Args:
         config: 配置字典
         experiment_name: 实验名称
-        experiments_dir: 实验根目录路径，默认为 '/root/autodl-tmp/experiments'
+        experiments_dir: 实验根目录路径，默认为 './experiments'
 
     Returns:
         更新后的配置字典
     """
     if experiments_dir is None:
-        experiments_dir = '/root/autodl-tmp/experiments'
+        experiments_dir = './experiments'
     base_dir = Path(experiments_dir) / experiment_name
     base_dir.mkdir(parents=True, exist_ok=True)
 
