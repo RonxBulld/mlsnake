@@ -86,6 +86,7 @@ class DQNAgent:
         self.num_actions = num_actions
         self.batch_size = batch_size
         self.gamma = gamma
+        self.learning_rate = learning_rate  # 保存学习率作为实例属性
         self.epsilon = epsilon_start
         self.epsilon_end = epsilon_end
         self.epsilon_decay = epsilon_decay

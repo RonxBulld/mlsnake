@@ -10,6 +10,7 @@
 
 import torch
 import numpy as np
+import sys
 import time
 import os
 import json
@@ -19,11 +20,14 @@ from typing import Dict, List, Optional, Any, Tuple, Callable
 from collections import deque
 import matplotlib.pyplot as plt
 import pandas as pd
+from enum import Enum
 
 # 不再直接使用snake_core，通过SnakeEnv接口调用
 from .dqn_agent import DQNAgent
 from .reward_function import create_reward_function
 from .snake_env import SnakeEnv
+from .training_state_manager import TrainingStateManager
+from .model_manager import ModelManager
 
 # 导入snake_core用于curses渲染
 from snake_core import (
@@ -31,6 +35,154 @@ from snake_core import (
     GameState,
     GameStateTuple
 )
+
+
+class SaveEvent(Enum):
+    """保存事件类型枚举"""
+    CHECKPOINT = "checkpoint"          # 定期检查点保存
+    BEST_MODEL = "best_model"          # 最佳模型保存
+    TRAINING_END = "training_end"      # 训练结束保存
+    TRAINING_STATS = "training_stats"  # 训练统计信息保存
+
+
+class SaveEventData:
+    """保存事件数据类"""
+
+    def __init__(self, event_type: SaveEvent, episode: int, score: float,
+                 agent=None, training_stats: Dict = None, reason: str = ""):
+        """
+        初始化保存事件数据
+
+        Args:
+            event_type: 事件类型
+            episode: 当前episode编号
+            score: 当前分数
+            agent: 代理对象（用于模型保存）
+            training_stats: 训练统计信息（用于状态保存）
+            reason: 保存原因描述
+        """
+        self.event_type = event_type
+        self.episode = episode
+        self.score = score
+        self.agent = agent
+        self.training_stats = training_stats or {}
+        self.reason = reason
+        self.timestamp = time.time()
+
+
+class SaveEventHandler:
+    """保存事件处理器接口"""
+
+    def can_handle(self, event_data: SaveEventData) -> bool:
+        """判断是否可以处理该事件"""
+        raise NotImplementedError
+
+    def handle(self, event_data: SaveEventData) -> bool:
+        """处理保存事件"""
+        raise NotImplementedError
+
+
+class CheckpointSaveHandler(SaveEventHandler):
+    """检查点保存处理器"""
+
+    def __init__(self, model_manager: ModelManager):
+        self.model_manager = model_manager
+
+    def can_handle(self, event_data: SaveEventData) -> bool:
+        return event_data.event_type == SaveEvent.CHECKPOINT
+
+    def handle(self, event_data: SaveEventData) -> bool:
+        """保存检查点（包括模型和训练统计信息）"""
+        try:
+            if event_data.agent:
+                self.model_manager.save_checkpoint(
+                    event_data.agent,
+                    event_data.episode,
+                    event_data.score
+                )
+                print(f"💾 已保存检查点: Episode {event_data.episode}, 分数: {event_data.score:.1f}")
+            return True
+        except Exception as e:
+            print(f"⚠️ 检查点保存失败: {e}")
+            return False
+
+
+class BestModelSaveHandler(SaveEventHandler):
+    """最佳模型保存处理器"""
+
+    def __init__(self, model_manager: ModelManager):
+        self.model_manager = model_manager
+
+    def can_handle(self, event_data: SaveEventData) -> bool:
+        return event_data.event_type == SaveEvent.BEST_MODEL
+
+    def handle(self, event_data: SaveEventData) -> bool:
+        """保存最佳模型"""
+        try:
+            if event_data.agent:
+                self.model_manager.save_best_model(
+                    event_data.agent,
+                    event_data.episode,
+                    int(event_data.score)
+                )
+                print(f"💾 已保存最佳模型: 分数: {int(event_data.score)}, Episode: {event_data.episode}")
+            return True
+        except Exception as e:
+            print(f"⚠️ 最佳模型保存失败: {e}")
+            return False
+
+
+class TrainingStatsSaveHandler(SaveEventHandler):
+    """训练统计信息保存处理器"""
+
+    def __init__(self, state_manager: TrainingStateManager, training_stats: Dict):
+        self.state_manager = state_manager
+        self.training_stats = training_stats
+
+    def can_handle(self, event_data: SaveEventData) -> bool:
+        return event_data.event_type == SaveEvent.TRAINING_STATS
+
+    def handle(self, event_data: SaveEventData) -> bool:
+        """保存训练统计信息"""
+        try:
+            # 更新训练进度
+            current_episode = event_data.episode
+            total_steps = event_data.training_stats.get('total_steps', 0)
+            self.state_manager.update_progress(current_episode, total_steps)
+
+            # 保存状态
+            if self.state_manager.save():
+                print("💾 已保存训练统计信息")
+                return True
+            else:
+                print("⚠️ 训练统计信息保存失败")
+                return False
+        except Exception as e:
+            print(f"⚠️ 训练统计信息保存失败: {e}")
+            return False
+
+
+class SaveEventManager:
+    """保存事件管理器"""
+
+    def __init__(self):
+        self.handlers: List[SaveEventHandler] = []
+
+    def add_handler(self, handler: SaveEventHandler):
+        """添加事件处理器"""
+        self.handlers.append(handler)
+
+    def trigger_event(self, event_data: SaveEventData) -> bool:
+        """触发保存事件"""
+        success_count = 0
+        for handler in self.handlers:
+            if handler.can_handle(event_data):
+                if handler.handle(event_data):
+                    success_count += 1
+                else:
+                    print(f"⚠️ 事件处理器 {handler.__class__.__name__} 处理失败")
+
+        return success_count > 0
 
 
 def print_grid_curses(stdscr, grid, title="", start_y=0):
@@ -138,6 +290,7 @@ class AdvancedTrainingManager:
         render_delay: float = 0.05,
         train_freq: int = 8,  # 每8步训练一次，优化GPU利用率
         checkpoint_freq: int = 1000,  # 每1000轮保存一次模型
+        resume: bool = False,  # 是否从之前的训练中恢复
         **algorithm_kwargs
     ):
         """
@@ -159,6 +312,7 @@ class AdvancedTrainingManager:
             render: 是否渲染游戏界面
             render_delay: 渲染延时时间（秒）
             train_freq: 训练频率，每N步训练一次（默认4，提高GPU利用率）
+            resume: 是否从之前的训练中恢复模型和统计信息
             **algorithm_kwargs: DQN算法参数
         """
         self.algorithm = algorithm
@@ -173,13 +327,12 @@ class AdvancedTrainingManager:
         self.render_delay = render_delay
         self.train_freq = train_freq
         self.checkpoint_freq = checkpoint_freq
+        self.resume = resume
 
         # 创建目录
         self.log_dir = log_dir
         os.makedirs(log_dir, exist_ok=True)
-        # 检查点目录
-        self.ckpt_dir = os.path.join(self.log_dir, 'checkpoints')
-        os.makedirs(self.ckpt_dir, exist_ok=True)
+        # 注意：检查点目录现在由ModelManager管理
 
         # 创建Snake环境（使用标准Gymnasium接口）
         # 注意：当使用curses渲染时，我们不使用SnakeEnv的内置渲染，而是手动获取游戏状态进行渲染
@@ -207,6 +360,17 @@ class AdvancedTrainingManager:
         # 创建算法代理（使用优化参数）
         self.agent = self._create_agent(algorithm, algorithm_kwargs)
 
+        # 训练状态管理器
+        self.state_manager = TrainingStateManager(self.log_dir)
+
+        # 模型管理器
+        self.model_manager = ModelManager(self.log_dir)
+
+        # 训练状态
+        self.current_episode = 0
+        self.total_steps = 0
+        self.start_time = None
+
         # 训练统计
         self.training_stats = {
             'episodes': [],
@@ -221,11 +385,31 @@ class AdvancedTrainingManager:
             'priority_memory_sizes': []  # 记录每轮优先经验池大小
         }
 
+        # 保存事件管理器（需要在training_stats初始化之后）
+        self.save_event_manager = SaveEventManager()
+        self._setup_save_handlers()
 
-        # 训练状态
-        self.current_episode = 0
-        self.total_steps = 0
-        self.start_time = None
+        # 如果启用恢复，从之前的训练中恢复模型和统计信息
+        if self.resume:
+            self._load_previous_training_state()
+
+        # 初始化内存监控器
+        from memory_monitor import MemoryMonitor
+        self.memory_monitor = MemoryMonitor(interval=50)
+
+    def _setup_save_handlers(self):
+        """设置保存事件处理器"""
+        # 检查点保存处理器
+        checkpoint_handler = CheckpointSaveHandler(self.model_manager)
+        self.save_event_manager.add_handler(checkpoint_handler)
+
+        # 最佳模型保存处理器
+        best_model_handler = BestModelSaveHandler(self.model_manager)
+        self.save_event_manager.add_handler(best_model_handler)
+
+        # 训练统计信息保存处理器
+        training_stats_handler = TrainingStatsSaveHandler(self.state_manager, self.training_stats)
+        self.save_event_manager.add_handler(training_stats_handler)
 
     def _create_agent(self, algorithm: str, kwargs: Dict[str, Any]):
         """创建DQN代理"""
@@ -373,6 +557,10 @@ class AdvancedTrainingManager:
         # 初始化curses渲染（如果启用）
         self._init_curses()
 
+        # 启动内存监控
+        self.memory_monitor.start()
+        self.memory_monitor.record(0)  # 记录训练开始时的内存
+
         print(f"🚀 开始 {self.algorithm.upper()} 训练")
         print(f"   网格尺寸: {self.width}x{self.height}")
         print(f"   最大轮数: {self.max_episodes}")
@@ -386,11 +574,19 @@ class AdvancedTrainingManager:
         for episode in range(self.max_episodes):
             self.current_episode = episode
 
+            # 定期记录内存使用情况 (每5轮记录一次)
+            if episode % 5 == 0:
+                self.memory_monitor.record(episode)
+
             # 执行一轮训练
             episode_stats = self._train_episode()
 
             # 更新统计信息
             self._update_training_stats(episode_stats)
+
+            # 检查是否打破最高得分记录
+            if episode_stats['score'] > self.state_manager.best_score:
+                self._handle_new_record(episode_stats['score'], episode)
 
             # 每一局都打印进度提示
             if True:
@@ -432,6 +628,8 @@ class AdvancedTrainingManager:
 
             # 定期评估
             if episode % self.eval_freq == 0:
+                # 记录评估前的内存使用
+                self.memory_monitor.record(episode)
                 eval_stats = self._evaluate_agent()
                 self.training_stats['eval_scores'].append(eval_stats['mean_score'])
                 self.training_stats['eval_rewards'].append(eval_stats['mean_reward'])
@@ -442,11 +640,33 @@ class AdvancedTrainingManager:
 
             # 周期性保存检查点（每checkpoint_freq轮）
             if (episode + 1) % self.checkpoint_freq == 0:
-                try:
-                    self._save_checkpoint(episode + 1)
-                except Exception as e:
-                    print(f"⚠️ 警告: 保存检查点失败: {e}")
+                # 使用事件系统触发检查点保存
+                event_data = SaveEventData(
+                    event_type=SaveEvent.CHECKPOINT,
+                    episode=episode + 1,
+                    score=self.training_stats['scores'][-1] if self.training_stats['scores'] else 0,
+                    agent=self.agent,
+                    training_stats={'total_steps': self.total_steps},
+                    reason=f"定期检查点 (每{self.checkpoint_freq}轮)"
+                )
+                self.save_event_manager.trigger_event(event_data)
+
+        # 训练结束时保存训练统计信息，用于恢复训练
+        event_data = SaveEventData(
+            event_type=SaveEvent.TRAINING_STATS,
+            episode=self.current_episode,
+            score=self.training_stats['scores'][-1] if self.training_stats['scores'] else 0,
+            training_stats={'total_steps': self.total_steps},
+            reason="训练结束"
+        )
+        self.save_event_manager.trigger_event(event_data)
+
         training_time = time.time() - self.start_time
+
+        # 停止内存监控并生成报告
+        self.memory_monitor.stop()
+        print("🔍 生成训练内存使用报告...")
+        self.memory_monitor.report()
 
         # 清理curses环境
         self._cleanup_curses()
@@ -456,28 +676,6 @@ class AdvancedTrainingManager:
         print(f"   最高分数: {max(self.training_stats['scores'])}")
 
         return self.get_training_summary()
-
-    def _save_checkpoint(self, episode_index: int):
-        """保存当前模型检查点
-
-        Args:
-            episode_index: 当前完成的episode编号（从1开始）
-        """
-        # 构建文件名，包含episode编号与时间戳
-        timestamp = time.strftime('%Y%m%d-%H%M%S')
-        filename = f"ckpt_ep{episode_index:06d}_{timestamp}.pt"
-        filepath = os.path.join(self.ckpt_dir, filename)
-
-        if hasattr(self.agent, 'save'):
-            self.agent.save(filepath)
-            print(f"💾 已保存检查点: {filepath}")
-        else:
-            # 兜底保存，仅保存policy_net权重
-            try:
-                torch.save(self.agent.policy_net.state_dict(), filepath)
-                print(f"💾 已保存网络权重: {filepath}")
-            except Exception as e:
-                print(f"⚠️ 警告: 兜底保存失败: {e}")
 
     def _train_episode(self) -> Dict[str, Any]:
         """训练单个episode - 使用SnakeEnv"""
@@ -640,7 +838,18 @@ class AdvancedTrainingManager:
         # 记录优先经验池大小
         if hasattr(self.agent, 'priority_memory'):
             self.training_stats['priority_memory_sizes'].append(len(self.agent.priority_memory))
-
+        # 输出training_stats结构占用的内存大小（调试用）
+        try:
+            stats_size = sys.getsizeof(self.training_stats)
+            # 递归统计每个字段的内存占用
+            for k, v in self.training_stats.items():
+                try:
+                    stats_size += sys.getsizeof(v)
+                except Exception:
+                    pass
+            print(f"[DEBUG] training_stats 内存占用: {stats_size/1024:.2f} KB")
+        except Exception as e:
+            print(f"[DEBUG] 计算training_stats内存占用失败: {e}")
 
 
 
@@ -666,10 +875,61 @@ class AdvancedTrainingManager:
                 'max': float(max(rewards))
             },
             'evaluation_scores': self.training_stats.get('eval_scores', []),
+            'best_score': self.state_manager.best_score,
+            'best_score_episode': self.state_manager.best_score_episode,
             'agent_stats': self.agent.get_stats() if hasattr(self.agent, 'get_stats') else {}
         }
 
         return summary
+
+    def _handle_new_record(self, new_score: int, episode: int):
+        """
+        处理新的最高得分记录
+
+        Args:
+            new_score: 新的最高得分
+            episode: 达到这个得分的episode编号
+        """
+        # 更新最高得分记录
+        old_best = self.state_manager.best_score
+        if self.state_manager.update_best_score(new_score, episode):
+            print(f"🎉 新的最高得分记录！分数: {new_score} (之前: {old_best}) | Episode: {episode}")
+        else:
+            return
+
+        # 使用事件系统触发最佳模型保存
+        event_data = SaveEventData(
+            event_type=SaveEvent.BEST_MODEL,
+            episode=episode,
+            score=new_score,
+            agent=self.agent,
+            reason=f"打破最高得分记录 (之前: {old_best})"
+        )
+        self.save_event_manager.trigger_event(event_data)
+
+    def _load_previous_training_state(self):
+        """
+        从之前的训练中恢复模型和统计信息
+        """
+        if self.resume:
+            print(f"🔄 正在从之前的训练中恢复...")
+
+            # 使用ModelManager加载最佳模型
+            if self.model_manager.load_checkpoint(self.agent):
+                print(f"✅ 已从之前的训练中恢复模型")
+            else:
+                print(f"ℹ️ 未找到可用的模型，将从头开始训练")
+
+            # 恢复训练统计信息
+            if self.state_manager.load():
+                print(f"✅ 已恢复训练统计信息 (最佳得分: {self.state_manager.best_score})")
+            else:
+                print(f"ℹ️ 未找到训练统计文件，将使用默认状态")
+
+            if self.model_manager.has_best_model():
+                print(f"🎯 继续训练，当前最佳得分: {self.state_manager.best_score}")
+        else:
+            print(f"ℹ️ 未启用恢复模式，将从头开始训练")
 
     def plot_training_curves(self, save_path: Optional[str] = None):
         """绘制训练曲线"""

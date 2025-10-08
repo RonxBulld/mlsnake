@@ -171,6 +171,8 @@ def parse_args():
     parser.add_argument('--batch-size', type=int,
                        help='覆盖配置中的批次大小')
 
+    parser.add_argument('--checkpoint-freq', type=int,
+                       help='覆盖配置中的检查点保存频率')
 
     parser.add_argument('--eval-only', action='store_true',
                        help='只进行评估，不训练')
@@ -193,6 +195,9 @@ def parse_args():
 
     parser.add_argument('--verbose', '-v', action='store_true',
                        help='详细输出')
+
+    parser.add_argument('--resume', action='store_true',
+                       help='从之前的训练中恢复模型和统计信息')
 
     # 目标网络更新策略参数
     parser.add_argument('--update-target-per-episode', action='store_true',
@@ -284,6 +289,8 @@ def main():
         config['env']['height'] = args.height
     if args.batch_size:
         config['dqn']['batch_size'] = args.batch_size
+    if args.checkpoint_freq:
+        config['dqn']['checkpoint_freq'] = args.checkpoint_freq
 
     # 覆盖目标网络更新参数
     if args.update_target_per_episode:
@@ -390,6 +397,7 @@ def run_training(config: dict, args):
         log_dir=config['dirs']['log_dir'],
         render=args.render,  # 传递render参数
         render_delay=args.render_delay,  # 传递渲染延时参数
+        resume=args.resume,  # 传递resume参数
         **config['dqn']  # DQN算法参数
     )
 
