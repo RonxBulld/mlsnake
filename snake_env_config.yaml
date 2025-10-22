@@ -1,0 +1,56 @@
+dl_toolbox: "torch"
+project_name: "Snake_DQN"
+logger: "tensorboard"
+device: "cuda:0"
+render: False
+render_mode: "human"
+fps: 50
+distributed_training: False
+
+# Environment config
+env_name: "SnakeEnv"
+env_id: "snake-10x10-v0"
+env_seed: 1
+vectorize: "SubprocVecEnv"
+max_episode_steps: 500
+
+# Algorithm config (DQN)
+agent: "DQN"
+policy: "Basic_Q_network"
+learner: "DQN_Learner"
+representation: "Basic_MLP"
+
+# Networking architecture
+representation_hidden_size: [256, 128, 64]
+q_hidden_size: [256, 128, 64]
+activation: "relu"
+
+# Training parameters
+seed: 1
+parallels: 1
+buffer_size: 20000
+batch_size: 256
+learning_rate: 0.001
+gamma: 0.99
+
+start_greedy: 1.0
+end_greedy: 0.1
+decay_step_greedy: 5000
+sync_frequency: 200
+training_frequency: 1
+running_steps: 50000
+start_training: 200
+
+use_grad_clip: False
+grad_clip_norm: 0.5
+use_actions_mask: False
+use_obsnorm: False
+use_rewnorm: False
+obsnorm_range: 5
+rewnorm_range: 5
+
+# Save / Log
+log_dir: "./logs/snake_dqn/"
+model_dir: "./models/snake_dqn/"
+
+
