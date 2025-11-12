@@ -1,5 +1,7 @@
 import os
 import numpy as np
+import random
+from typing import Optional, Callable
 from gymnasium.spaces import Box, Discrete
 from xuance.environment import RawEnvironment
 
@@ -13,6 +15,7 @@ from snake_core import (
     snake_game_step,
     get_new_direction,
 )
+from frame_stacking import MultiChannelFrameStacker
 
 
 class XuanceSnakeEnv(RawEnvironment):
@@ -28,11 +31,21 @@ class XuanceSnakeEnv(RawEnvironment):
         self.width = int(getattr(env_config, "width", 10))
         self.height = int(getattr(env_config, "height", 10))
         self.max_episode_steps = int(getattr(env_config, "max_episode_steps", 500))
-        self.step_penalty = float(getattr(env_config, "step_penalty", -0.01))
+        self.step_penalty = float(getattr(env_config, "step_penalty", -0.001))
+        raw_frame_stack = int(getattr(env_config, "frame_stack", 4))
+        if raw_frame_stack < 1:
+            raise ValueError(f"frame_stack 必须 >= 1，当前为 {raw_frame_stack}")
+        self.frame_stack = raw_frame_stack
 
-        # 空间定义：观测为10x10网格展平并归一化到[0,1]；动作为离散3值
-        self.observation_space = Box(low=0.0, high=1.0, shape=(self.width * self.height,), dtype=np.float32)
+        # 空间定义：观测为CHW格式的帧堆叠，形状为(4*frame_stack, height, width)，像素0..255
+        self.observation_space = Box(low=0, high=255,
+                                   shape=(4 * self.frame_stack, self.height, self.width),
+                                   dtype=np.uint8)
         self.action_space = Discrete(3)
+
+        # 自适应生存奖励设置
+        self.long_survival_bonus_step = int(getattr(env_config, "long_survival_bonus_step", 0))
+        self.long_survival_bonus_reward = float(getattr(env_config, "long_survival_bonus_reward", 0.0))
 
         # 运行时状态
         self._current_step = 0
@@ -43,10 +56,20 @@ class XuanceSnakeEnv(RawEnvironment):
         self.last_food_steps = 0
         self.score = 0
         self.state: GameStateTuple = None  # type: ignore
+        self.last_food_distance = None  # 用于计算距离奖励
 
-        # 渲染资源
-        self._fig = None
-        self._ax = None
+        # 帧堆叠器：使用 MultiChannelFrameStacker（4通道）
+        self.frame_stacker = MultiChannelFrameStacker(
+            stack_size=self.frame_stack,
+            channels=4
+        )
+        
+        # 自动绘制配置
+        self.auto_plot_food_curve = getattr(env_config, "auto_plot_food_curve", False)
+        self.food_curve_path = getattr(env_config, "food_curve_path", None)
+        
+        # 复现性：根据配置设定种子
+        self.seed(int(getattr(env_config, "env_seed", 1)))
 
     # ---- 基础接口 ----
     def reset(self, **kwargs):
@@ -55,11 +78,22 @@ class XuanceSnakeEnv(RawEnvironment):
         self.direction = "right"
         self.last_food_steps = 0
         self.score = 0
+        self.last_food_distance = None
 
         # 创建初始游戏状态（含外圈墙，自动生成食物）
         self.state = create_initial_state(self.width, self.height)
+        
+        # 初始化距离跟踪
+        if self.state.food is not None:
+            self.last_food_distance = abs(self.state.head.x - self.state.food.x) + abs(self.state.head.y - self.state.food.y)
 
-        observation = self._get_obs()
+        # 初始化帧堆叠器：用初始帧填充frame_stack次
+        initial_frame = self._get_single_frame()
+        if initial_frame.shape != (4, self.height, self.width) or initial_frame.dtype != np.uint8:
+            raise ValueError(
+                f"初始帧形状/类型异常: got {initial_frame.shape}, {initial_frame.dtype}, expected {(4, self.height, self.width)}, uint8"
+            )
+        observation = self.frame_stacker.reset(initial_frame)
         info = {
             "episode_count": self.episode_count,
             "max_steps": self.max_episode_steps,
@@ -109,19 +143,80 @@ class XuanceSnakeEnv(RawEnvironment):
         terminated = bool(game_over)
         truncated = bool(self._current_step >= self.max_episode_steps)
 
-        # 奖励设计：吃食物+1，死亡-1，步进小惩罚
-        reward = (1.0 if ate_food else 0.0) + (-1.0 if terminated else 0.0) + self.step_penalty
-        reward = float(np.clip(reward, -1.0, 1.0))
+        # ========== 改进的奖励函数 ==========
+        reward = 0.0
+
+        # 1. 吃食物奖励（基础 + 基于分数的缩放）
+        if ate_food:
+            base_food_reward = 1.0
+            # 随着蛇变长，吃食物的奖励增加（鼓励持续成长）
+            food_reward = base_food_reward + 0.1 * self.score
+            reward += food_reward
+            # 重置距离跟踪
+            self.last_food_distance = None
+
+        # 2. 距离奖励（鼓励接近食物）
+        if not ate_food and not terminated:
+            if self.state.food is not None and new_state.food is not None:
+                current_distance = abs(new_state.head.x - new_state.food.x) + abs(new_state.head.y - new_state.food.y)
+                if self.last_food_distance is not None:
+                    # 如果更接近食物，给予奖励；如果远离，给予小惩罚
+                    distance_change = self.last_food_distance - current_distance
+                    distance_reward = 0.02 * distance_change  # 每接近1步给0.02奖励
+                    reward += distance_reward
+                self.last_food_distance = current_distance
+            elif new_state.food is not None:
+                # 新生成食物，初始化距离
+                self.last_food_distance = abs(new_state.head.x - new_state.food.x) + abs(new_state.head.y - new_state.food.y)
+
+        # 3. 生存奖励（鼓励长期生存）
+        if not terminated:
+            survival_reward = 0.001  # 每存活一步给予小奖励
+            reward += survival_reward
+            if (
+                self.long_survival_bonus_step > 0
+                and self._current_step >= self.long_survival_bonus_step
+            ):
+                reward += self.long_survival_bonus_reward
+
+        # 4. 死亡惩罚（区分不同死亡原因）
+        if terminated:
+            if reason == 'hit_self':
+                death_penalty = -2.0  # 撞自己更严重
+            elif reason == 'hit_wall':
+                death_penalty = -1.5  # 撞墙稍轻
+            elif reason == 'starvation':
+                death_penalty = -1.0  # 饿死最轻（至少尝试了）
+            else:
+                death_penalty = -1.0
+            reward += death_penalty
+
+        # 5. 步进惩罚（已减小）
+        reward += self.step_penalty
+
+        # 6. 裁剪奖励范围
+        reward = float(np.clip(reward, -3.0, 5.0))
 
         # 更新内部状态
         self.state = new_state
         self.direction = new_dir
 
+        # 更新帧堆叠器
+        new_frame = self._get_single_frame()
+        observation = self.frame_stacker.append(new_frame)
+
         # 统计结算
         if terminated or truncated:
             self.episode_scores_history.append(self.score)
-
-        observation = self._get_obs()
+            if len(self.episode_scores_history) % 100 == 0:
+                # 自动绘制食物曲线（如果启用）
+                if self.auto_plot_food_curve and self.food_curve_path:
+                    try:
+                        self.plot_food_curve(self.food_curve_path)
+                    except Exception as e:
+                        # 静默失败，避免影响训练流程
+                        pass
+        
         info = {
             "current_step": self._current_step,
             "ate_food": ate_food,
@@ -132,77 +227,35 @@ class XuanceSnakeEnv(RawEnvironment):
 
         return observation, reward, terminated, truncated, info
 
-    # ---- 渲染与工具 ----
-    def render(self, mode: str = "human"):
-        if mode == "human":
-            self._render_to_screen()
-            return None
-        elif mode == "rgb_array":
-            return self._render_to_array()
-        else:
-            raise ValueError(f"不支持的渲染模式: {mode}")
-
     def close(self):
-        try:
-            import matplotlib.pyplot as plt
-            if self._fig is not None:
-                plt.close(self._fig)
-            else:
-                plt.close("all")
-        except Exception:
-            pass
+        pass
+
+    def render(self):
+        pass
+
+    def _get_single_frame(self):
+        """获取单帧观测（C=4, H, W），uint8 0..255（CHW）"""
+        grid = state_to_grid(
+            self.width,
+            self.height,
+            self.state.snake_body,
+            self.state.head,
+            self.state.food,
+            self.state.walls,
+        )
+        # 防御性检查：state_to_grid 的输出应为 (4, H, W)
+        if grid.shape != (4, self.height, self.width):
+            raise ValueError(
+                f"state_to_grid 输出形状异常: got {grid.shape}, expected {(4, self.height, self.width)}"
+            )
+        # 直接返回 CHW（4, H, W），并放大到 0..255
+        frame_chw = (grid * 255).astype(np.uint8)
+        return frame_chw
 
     def _get_obs(self):
-        grid = state_to_grid(
-            self.width,
-            self.height,
-            self.state.snake_body,
-            self.state.head,
-            self.state.food,
-            self.state.walls,
-        )
-        obs = (grid.astype(np.float32) / 4.0).reshape(-1)
-        return obs
-
-    def _render_to_screen(self):
-        import matplotlib.pyplot as plt
-        grid = state_to_grid(
-            self.width,
-            self.height,
-            self.state.snake_body,
-            self.state.head,
-            self.state.food,
-            self.state.walls,
-        )
-        if self._fig is None or self._ax is None:
-            self._fig, self._ax = plt.subplots(figsize=(4, 4))
-        self._ax.clear()
-        self._ax.imshow(grid, cmap="viridis", vmin=0, vmax=4, origin="upper")
-        self._ax.set_title(f"Snake | step={self._current_step} score={self.score}")
-        self._ax.set_xticks([])
-        self._ax.set_yticks([])
-        plt.pause(0.05)
-
-    def _render_to_array(self):
-        import matplotlib.pyplot as plt
-        fig = plt.figure(figsize=(4, 4))
-        ax = fig.add_subplot(111)
-        grid = state_to_grid(
-            self.width,
-            self.height,
-            self.state.snake_body,
-            self.state.head,
-            self.state.food,
-            self.state.walls,
-        )
-        ax.imshow(grid, cmap="viridis", vmin=0, vmax=4, origin="upper")
-        ax.set_xticks([])
-        ax.set_yticks([])
-        fig.canvas.draw()
-        image = np.frombuffer(fig.canvas.tostring_rgb(), dtype=np.uint8)
-        image = image.reshape(fig.canvas.get_width_height()[::-1] + (3,))
-        plt.close(fig)
-        return image
+        """获取帧堆叠观测（C, H, W），uint8，C=4*frame_stack（CHW）"""
+        # 直接从帧堆叠器获取堆叠后的帧
+        return self.frame_stacker.get_stacked_frames()
 
     # ---- 统计与持久化 ----
     def get_reward_stats(self):
@@ -225,21 +278,89 @@ class XuanceSnakeEnv(RawEnvironment):
             import matplotlib.pyplot as plt
             if not self.episode_scores_history:
                 return None
-            plt.plot(range(len(self.episode_scores_history)), self.episode_scores_history)
-            plt.title("Episode Rewards")
+            # Note: episode_scores_history stores foods-per-episode, not true return.
+            # We keep the legacy function name for backward compatibility but label clearly.
+            rewards = np.asarray(self.episode_scores_history, dtype=float)
+            x = np.arange(len(rewards))
+            plt.figure()
+            plt.plot(x, rewards, label="Foods per Episode", color="#1f77b4", linewidth=1)
+            # MA(5) 移动平均
+            if len(rewards) >= 5:
+                window = 5
+                kernel = np.ones(window, dtype=float) / window
+                ma = np.convolve(rewards, kernel, mode="valid")
+                x_ma = np.arange(window - 1, len(rewards))
+                plt.plot(x_ma, ma, label="MA(5)", color="#d62728", linewidth=2)
+            # 累计平均曲线（从第0个 episode 开始的算术平均）
+            cumulative_avg = np.cumsum(rewards) / (np.arange(len(rewards)) + 1)
+            plt.plot(x, cumulative_avg, color="#2ca02c", linestyle="--", linewidth=1.5, label="Cumulative Avg")
+            plt.title("Foods per Episode")
             plt.xlabel("Episode")
-            plt.ylabel("Return")
+            plt.ylabel("Foods")
+            plt.legend()
+            plt.tight_layout()
             plt.savefig(filepath)
             plt.close()
             return filepath
         except Exception:
             return None
 
-    def __del__(self):
-        # 非关键路径：尝试持久化奖励曲线
+    def plot_food_curve(self, save_path: str = "food_curve.png"):
+        """绘制每episode吃到食物的曲线图"""
         try:
-            self.plot_rewards_curve()
+            import matplotlib.pyplot as plt
+            # 确保中文字体支持（如果全局未设置）
+            font_list = plt.rcParams.get('font.sans-serif', [])
+            if not font_list or (isinstance(font_list, list) and len(font_list) == 0):
+                chinese_fonts = [
+                    'Noto Sans CJK SC',
+                    'WenQuanYi Micro Hei',
+                    'WenQuanYi Zen Hei',
+                    'SimHei',
+                    'Microsoft YaHei',
+                    'DejaVu Sans',
+                ]
+                plt.rcParams['font.sans-serif'] = chinese_fonts
+                plt.rcParams['axes.unicode_minus'] = False
+            
+            if not self.episode_scores_history or len(self.episode_scores_history) == 0:
+                return False
+            
+            scores = np.array(self.episode_scores_history)
+            episodes = np.arange(len(scores))
+            
+            plt.figure(figsize=(10, 6))
+            plt.plot(episodes, scores, 'b-', linewidth=1, alpha=0.7, label='Foods per episode')
+            
+            # 计算从0-episode开始的平均数
+            if len(scores) >= 1:
+                cumulative_avg = np.cumsum(scores) / np.arange(1, len(scores) + 1)
+                plt.plot(episodes, cumulative_avg, 'r-', linewidth=2, label='Cumulative average')
+            
+            plt.xlabel('Episode')
+            plt.ylabel('Number of foods eaten')
+            plt.title(f'Training progress: Foods per episode (Total {len(scores)} episodes)')
+            plt.legend()
+            plt.grid(True, alpha=0.3)
+            plt.tight_layout()
+            plt.savefig(save_path, dpi=100)
+            plt.close()
+            return True
+        except Exception as e:
+            print(f"保存食物曲线图时发生错误: {e}")
+            import traceback
+            traceback.print_exc()
+            return False
+
+    # ---- 复现性控制 ----
+    def seed(self, seed: int):
+        try:
+            seed_int = int(seed)
         except Exception:
-            pass
+            seed_int = 1
+        random.seed(seed_int)
+        np.random.seed(seed_int)
+        self._seed = seed_int
+        return [seed_int]
 
-
+    # 去除 __del__ 渲染逻辑，不做隐式保存

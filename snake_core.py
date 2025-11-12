@@ -425,7 +425,9 @@ def snake_game_step(
     ate_food = (snake_head == food) or (new_head == food)
 
     # 4. 检查碰撞（注意：吃食物优先于碰撞检查）
-    collision, collision_reason = check_collision(new_head, snake_body, width, height, state.walls)
+    # 若本步未吃到食物，尾巴会移动一格，因此不应把当前尾巴位置计入自撞检测
+    body_for_collision = snake_body if ate_food else snake_body[:-1]
+    collision, collision_reason = check_collision(new_head, body_for_collision, width, height, state.walls)
     if collision:
         # 返回当前状态，游戏结束
         return state, True, collision_reason
@@ -435,7 +437,6 @@ def snake_game_step(
     if ate_food:
         # 吃到食物，蛇身增长，新食物位置需要外部生成
         new_body.insert(0, new_head)
-        new_score = score + 1
         new_last_food_steps = 0
         # 食物已被吃掉，使用None表示需要重新生成
         new_food = None
@@ -443,7 +444,6 @@ def snake_game_step(
         # 没吃到食物，蛇正常移动
         new_body.insert(0, new_head)
         new_body.pop()  # 移除尾部
-        new_score = score
         new_last_food_steps = last_food_steps + 1
         new_food = food  # 保持原有食物
 
@@ -668,7 +668,7 @@ def state_to_grid(width: int, height: int, snake_body: List[Union[Point, Tuple[i
                    snake_head: Union[Point, Tuple[int, int]], food: Union[Point, Tuple[int, int], None],
                    walls: Optional[Iterable[Union[Point, Tuple[int, int]]]] = None) -> np.ndarray:
     """
-    将游戏状态转换为二维网格表示
+    将游戏状态转换为4通道张量表示
 
     Args:
         width: 游戏区域宽度
@@ -678,7 +678,12 @@ def state_to_grid(width: int, height: int, snake_body: List[Union[Point, Tuple[i
         food: 食物坐标，可以是Point对象或(x,y)元组，或None
 
     Returns:
-        二维numpy数组，形状为(height, width)，使用GameState枚举值编码
+        4通道numpy数组，形状为(4, height, width)，每个通道表示不同实体类型:
+        - 通道0: 空地 (值为1表示空地，0表示非空地)
+        - 通道1: 蛇身 (值为1表示蛇身，0表示非蛇身)
+        - 通道2: 蛇头 (值为1表示蛇头，0表示非蛇头)
+        - 通道3: 食物 (值为1表示食物，0表示非食物)
+        注意：墙体被编码为空地（不单独占用通道）
 
     Raises:
         ValueError: 当width或height无效时抛出
@@ -690,18 +695,23 @@ def state_to_grid(width: int, height: int, snake_body: List[Union[Point, Tuple[i
     if not isinstance(height, int) or height <= 0:
         raise ValueError(f"无效的height: {height}，必须是正整数")
 
-    # 创建空的网格
-    grid = np.zeros((height, width), dtype=np.int32)
+    # 创建4个通道的网格，初始化为0
+    grid = np.zeros((4, height, width), dtype=np.int32)
 
     # 只有当没有显式传入墙壁时，才自动绘制外圈墙（保持向后兼容性）
     # 1x1网格除外，因为没有边界墙的概念
-    if (walls is None or len(list(walls)) == 0) and height > 1 and width > 1:
+    walls_coords = set()
+    # 归一化墙体为列表，避免多次遍历耗尽迭代器
+    walls_list = list(walls) if walls is not None else []
+    if (not walls_list) and height > 1 and width > 1:
         # 顶部与底部
-        grid[0, :] = GameState.WALL.value
-        grid[height - 1, :] = GameState.WALL.value
+        for x in range(width):
+            walls_coords.add((x, 0))
+            walls_coords.add((x, height - 1))
         # 左右
-        grid[:, 0] = GameState.WALL.value
-        grid[:, width - 1] = GameState.WALL.value
+        for y in range(height):
+            walls_coords.add((0, y))
+            walls_coords.add((width - 1, y))
 
     # 辅助函数：将Point或tuple转换为坐标元组（保持向后兼容）
     def to_coords(pos):
@@ -732,7 +742,7 @@ def state_to_grid(width: int, height: int, snake_body: List[Union[Point, Tuple[i
             x, y = to_coords(body_part)
             # 蛇身只绘制在可玩区域（避免覆盖墙）
             if 0 < x < width - 1 and 0 < y < height - 1:
-                grid[y, x] = GameState.SNAKE_BODY.value
+                grid[1, y, x] = 1  # 蛇身通道
 
     # 设置蛇头（会覆盖蛇身位置）
     if snake_head is not None:
@@ -740,7 +750,8 @@ def state_to_grid(width: int, height: int, snake_body: List[Union[Point, Tuple[i
         # 蛇头只允许在可玩区域
         # 蛇头在可玩区域或1x1网格
         if (0 < x < width - 1 and 0 < y < height - 1) or (width == 1 and height == 1):
-            grid[y, x] = GameState.SNAKE_HEAD.value
+            grid[1, y, x] = 0  # 清除蛇身标记
+            grid[2, y, x] = 1  # 蛇头通道
 
     # 设置食物（不会覆盖蛇头位置）
     if food is not None:
@@ -749,21 +760,30 @@ def state_to_grid(width: int, height: int, snake_body: List[Union[Point, Tuple[i
         if (0 < x < width - 1 and 0 < y < height - 1) or (width == 1 and height == 1):
             # 在1x1网格中，食物优先于蛇头
             if (width == 1 and height == 1) or not (snake_head is not None and (x, y) == to_coords(snake_head)):
-                grid[y, x] = GameState.FOOD.value
+                grid[3, y, x] = 1  # 食物通道
 
     # 设置墙体（覆盖蛇身/食物的优先级更高）
-    if walls:
-        for wall in walls:
+    if walls_list:
+        for wall in walls_list:
             x, y = to_coords(wall)
             if 0 <= x < width and 0 <= y < height:
-                grid[y, x] = GameState.WALL.value
+                walls_coords.add((x, y))
+
+    # 设置空地通道：所有非墙体且未被其他实体占据的位置
+    for y in range(height):
+        for x in range(width):
+            if (x, y) not in walls_coords:
+                # 检查是否被其他实体占据
+                occupied = grid[1, y, x] or grid[2, y, x] or grid[3, y, x]
+                if not occupied:
+                    grid[0, y, x] = 1  # 空地通道
 
     return grid
 
 
 def grid_to_state(grid: np.ndarray) -> Tuple[List[Point], Point, Optional[Point]]:
     """
-    将二维网格转换为游戏状态
+    将二维标签网格转换为游戏状态
 
     Args:
         grid: 二维numpy数组，形状为(height, width)，使用GameState枚举值编码
@@ -787,22 +807,22 @@ def grid_to_state(grid: np.ndarray) -> Tuple[List[Point], Point, Optional[Point]
 
     height, width = grid.shape
 
-    snake_body = []
-    snake_head = None
-    food = None
+    snake_body: List[Point] = []
+    snake_head: Optional[Point] = None
+    food: Optional[Point] = None
 
     # 遍历网格查找各个元素
     for y in range(height):
         for x in range(width):
             value = grid[y, x]
-            pos = (x, y)
+            pos_point = Point(x, y)
 
             if value == GameState.SNAKE_HEAD.value:
-                snake_head = pos
+                snake_head = pos_point
             elif value == GameState.SNAKE_BODY.value:
-                snake_body.append(pos)
+                snake_body.append(pos_point)
             elif value == GameState.FOOD.value:
-                food = pos
+                food = pos_point
 
     # 如果没有找到蛇头，但在蛇身列表中有元素，将第一个蛇身作为蛇头
     if snake_head is None and snake_body:

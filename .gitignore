@@ -78,6 +78,9 @@ training_curves.png
 training_report.txt
 evaluation_report.txt
 evaluation_plots.png
+food_curve.png
+snake_rewards_final.png
+training_metrics_plots.png
 
 # Video files (gameplay recordings)
 *.mp4
@@ -88,6 +91,16 @@ evaluation_plots.png
 *.log
 logs/
 tensorboard/
+
+# Additional trainers/trackers
+wandb/
+runs/
+
+# TensorBoard event files (if saved outside logs/)
+events.out.tfevents*
+
+# Repository artifacts
+models/
 
 # Experiments and results
 experiments/*/checkpoints/
@@ -128,6 +141,9 @@ __pypackages__/
 .dmypy.json
 dmypy.json
 
+# ruff
+.ruff_cache/
+
 # Pyre type checker
 .pyre/
 
@@ -137,6 +153,9 @@ dmypy.json
 # VS Code
 .vscode/
 *.code-workspace
+
+# Cursor IDE
+.cursor/
 
 # PyCharm / IntelliJ
 .idea/
@@ -214,7 +233,6 @@ debug/
 # Project Specific
 # =============================================
 examples/output/
-debug/
 
 # =============================================
 # Legacy Framework Files (if not used)
