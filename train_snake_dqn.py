@@ -1,17 +1,17 @@
 import os
-import matplotlib
-matplotlib.use('Agg')  # 使用非交互式后端，确保在服务器环境中也能正确保存图片
-import matplotlib.pyplot as plt
-import numpy as np
-
-from xuance.environment import REGISTRY_ENV, make_envs
-from xuance.common import get_configs
-from xuancesnakeenv import XuanceSnakeEnv
-from snake_agents import SnakePerDuelingDDQNAgent
+import ast
+import random
 from argparse import Namespace
 
+import numpy as np
+import torch
 
-def _setup_chinese_font():
+from xuancesnakeenv import XuanceSnakeEnv
+from snake_agents import SnakePerDuelingDDQNAgent
+from logger import build_logger
+
+
+def _setup_chinese_font(plt):
     """配置 matplotlib 支持中文字体"""
     # 中文字体列表（按优先级排序，matplotlib 会自动选择第一个可用的）
     chinese_fonts = [
@@ -27,26 +27,75 @@ def _setup_chinese_font():
     plt.rcParams['font.sans-serif'] = chinese_fonts
     # 解决负号显示问题
     plt.rcParams['axes.unicode_minus'] = False
+def _read_simple_yaml(path: str) -> dict:
+    """Minimal YAML reader for the flat config we use.
+
+    支持：key: value（字符串/数字/布尔）、key: [list]。
+    忽略：注释与空行。若存在复杂 YAML 结构请改用 PyYAML。
+    """
+    data = {}
+    with open(path, 'r', encoding='utf-8') as f:
+        for raw in f:
+            line = raw.strip()
+            if not line or line.startswith('#'):
+                continue
+            if ':' not in line:
+                continue
+            key, val = line.split(':', 1)
+            key = key.strip()
+            val = val.strip()
+            if val.startswith('#') or val == '':
+                # allow lines like: key: # comment
+                continue
+            # strip trailing comments
+            if '#' in val:
+                val = val.split('#', 1)[0].strip()
+            # parse
+            if val.startswith('[') and val.endswith(']'):
+                try:
+                    data[key] = ast.literal_eval(val)
+                    continue
+                except Exception:
+                    pass
+            if (val.startswith('"') and val.endswith('"')) or (val.startswith("'") and val.endswith("'")):
+                data[key] = val[1:-1]
+                continue
+            if val.lower() in ('true', 'false'):
+                data[key] = val.lower() == 'true'
+                continue
+            try:
+                if '.' in val:
+                    data[key] = float(val)
+                else:
+                    data[key] = int(val)
+                continue
+            except Exception:
+                data[key] = val
+    return data
 
 
-# 初始化中文字体配置
-_setup_chinese_font()
-
-
-def _get_env_from_envs(envs):
-    """从环境对象中提取实际的环境实例"""
-    if hasattr(envs, 'envs') and len(envs.envs) > 0:
-        # 如果是向量化环境，取第一个环境
-        return envs.envs[0] if hasattr(envs.envs[0], 'episode_scores_history') else None
-    elif hasattr(envs, 'episode_scores_history'):
-        return envs
-    return None
+def _set_global_seeds(seed: int):
+    try:
+        s = int(seed)
+    except Exception:
+        s = 1
+    random.seed(s)
+    np.random.seed(s)
+    torch.manual_seed(s)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(s)
 
 
 def train():
-    # 现在配置文件与脚本同目录
-    configs = get_configs("snake_env_config.yaml")
-    configs = Namespace(**configs)
+    # 读取配置（无需 Xuance）
+    cfg_dict = _read_simple_yaml("snake_env_config.yaml")
+    configs = Namespace(**cfg_dict)
+
+    # 仅支持离线保存图像：固定使用 Agg 后端，避免任何 GUI 依赖
+    import matplotlib
+    matplotlib.use('Agg', force=True)
+    import matplotlib.pyplot as plt
+    _setup_chinese_font(plt)
 
     # 设置自动绘制配置
     script_dir = os.path.dirname(os.path.abspath(__file__))
@@ -54,15 +103,124 @@ def train():
     configs.auto_plot_food_curve = True
     configs.food_curve_path = plot_path
 
-    envs = make_envs(configs)
+    # 设置种子
+    _set_global_seeds(int(getattr(configs, 'seed', 1)))
+
+    # 创建设备友好的 Gym 环境
+    env = XuanceSnakeEnv(configs)
     print("环境创建成功！")
     print(f"已启用自动绘制食物曲线，曲线图将保存至: {plot_path}")
 
-    agent = SnakePerDuelingDDQNAgent(config=configs, envs=envs)
+    # Logger（默认启用 TensorBoard；若未安装则降级为 NoOp）
+    logger = build_logger(configs)
+    if getattr(logger, 'log_dir', None):
+        print(f"TensorBoard 日志目录: {logger.log_dir}")
+
+    agent = SnakePerDuelingDDQNAgent(config=cfg_dict, env=env, logger=logger)
     print("SnakePerDuelingDDQN 智能体创建成功！")
 
     print("开始训练...")
-    agent.train(configs.running_steps // configs.parallels)
+    total_steps = int(getattr(configs, 'running_steps', 200000))
+
+    # Console progress settings (no extra deps)
+    use_console_progress = bool(getattr(configs, 'console_progress', True))
+    progress_interval = int(getattr(configs, 'progress_interval_steps', max(1000, total_steps // 100)))
+
+    def _fmt_time(sec: float) -> str:
+        sec = int(max(0, sec))
+        m, s = divmod(sec, 60)
+        h, m = divmod(m, 60)
+        return f"{h:02d}:{m:02d}:{s:02d}"
+
+    # ---- Episode window aggregation for console output ----
+    # 每 100 局输出一次统计信息（可通过 configs.episode_log_interval 自定义）
+    episode_log_interval = int(getattr(configs, 'episode_log_interval', 100))
+    window_count = 0
+    window_start_ep = 1
+    window_end_ep = 0
+    window_sum_foods = 0
+    window_sum_steps = 0
+    window_max_foods = 0
+    window_max_steps = 0
+    all_time_max_foods = 0  # 历史最高单局吃到食物数（从训练开始累计）
+
+    def _print_window_summary():
+        # 打印当前窗口统计并重置窗口（内部工具函数）
+        nonlocal window_count, window_start_ep, window_end_ep
+        nonlocal window_sum_foods, window_sum_steps, window_max_foods, window_max_steps
+        if window_count == 0:
+            return
+        avg_foods = window_sum_foods / float(max(1, window_count))
+        avg_steps = window_sum_steps / float(max(1, window_count))
+        print(
+            f"[第 {window_start_ep}~{window_end_ep} 局] "
+            f"区间内平均每局吃到食物: {avg_foods:.2f} | "
+            f"区间内单局最高吃到食物: {window_max_foods} | "
+            f"区间内平均每局步数: {avg_steps:.2f} | "
+            f"区间内单局最高步数: {window_max_steps} | "
+            f"历史最高单局吃到食物: {all_time_max_foods}"
+        )
+        # 重置下一窗口
+        window_count = 0
+        window_start_ep = window_end_ep + 1
+        window_sum_foods = 0
+        window_sum_steps = 0
+        window_max_foods = 0
+        window_max_steps = 0
+
+    def _on_progress(stats: dict):
+        if not use_console_progress:
+            return
+        step = stats.get('global_step', 0)
+        tot = max(1, stats.get('total_steps', 1))
+        pct = 100.0 * float(step) / float(tot)
+        eps = stats.get('epsilon', float('nan'))
+        sps = stats.get('sps', float('nan'))
+        loss = stats.get('last_td_loss', float('nan'))
+        eta = _fmt_time(stats.get('eta_sec', 0.0) or 0.0)
+        event = stats.get('event')
+        if event == 'episode_end':
+            # 聚合窗口统计，只在达到间隔时输出一次
+            nonlocal window_count, window_start_ep, window_end_ep
+            nonlocal window_sum_foods, window_sum_steps, window_max_foods, window_max_steps
+            nonlocal all_time_max_foods
+            ep = int(stats.get('episode', 0))
+            foods = int(stats.get('foods_this_ep', 0))
+            ep_len = int(stats.get('ep_len', 0))
+            all_time = int(stats.get('max_foods_ever', foods))
+
+            # 初始化窗口起点
+            if window_count == 0:
+                window_start_ep = max(1, ep)
+
+            window_end_ep = ep
+            window_count += 1
+            window_sum_foods += foods
+            window_sum_steps += ep_len
+            if foods > window_max_foods:
+                window_max_foods = foods
+            if ep_len > window_max_steps:
+                window_max_steps = ep_len
+            if all_time > all_time_max_foods:
+                all_time_max_foods = all_time
+
+            if window_count >= max(1, episode_log_interval):
+                _print_window_summary()
+        else:
+            line = (
+                f"{pct:6.2f}% | step {step}/{tot} | eps {eps:.3f} | "
+                f"upd {stats.get('updates', 0)} | loss {loss:.4f} | sps {sps:.0f} | eta {eta}"
+            )
+            # 实时步进显示（单行回车覆盖）
+            print(line, end="\r", flush=True)
+
+    agent.train(total_steps, progress_callback=_on_progress, progress_interval=progress_interval)
+
+    # 若训练在窗口未满时结束，输出最后一段区间统计
+    try:
+        _print_window_summary()
+    except Exception:
+        pass
 
     # 保存模型至配置的 model_dir 目录（统一基于本脚本所在路径解析，避免 CWD 变化影响）
     script_dir = os.path.dirname(os.path.abspath(__file__))
@@ -76,21 +234,19 @@ def train():
     agent.save_model(model_path)
     
     # 训练结束后绘制最终图表
-    env = _get_env_from_envs(envs)
-    
-    # 确保最终的食物曲线图被保存（如果回调没有执行或失败）
-    if env and hasattr(env, 'plot_food_curve'):
+    env = env
+    if hasattr(env, 'plot_food_curve'):
         if env.plot_food_curve(plot_path):
             print(f"最终食物曲线图已保存至: {plot_path}")
-    
-    if env and hasattr(env, 'plot_rewards_curve'):
+    if hasattr(env, 'plot_rewards_curve'):
         final_plot_path = os.path.join(script_dir, "snake_rewards_final.png")
         env.plot_rewards_curve(final_plot_path)
         print(f"最终食物/奖励(foods per episode)曲线图已保存至: {final_plot_path}")
     
     print("训练完成！")
-
-
+    try:
+        logger.flush(); logger.close()
+    except Exception:
+        pass
 if __name__ == "__main__":
-    REGISTRY_ENV["SnakeEnv"] = XuanceSnakeEnv
     train()

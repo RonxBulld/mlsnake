@@ -1,6 +1,7 @@
 numpy>=1.21.0
 torch>=1.12.0
 matplotlib>=3.5.0
+pygame>=2.1.0
 gymnasium>=0.26.0
 pandas>=1.5.0
-xuance
+tensorboard>=2.12.0

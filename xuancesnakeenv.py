@@ -1,9 +1,7 @@
-import os
 import numpy as np
 import random
-from typing import Optional, Callable
+import gymnasium as gym
 from gymnasium.spaces import Box, Discrete
-from xuance.environment import RawEnvironment
 
 # 依赖贪吃蛇纯函数核心
 # 注意：训练脚本会在导入本模块前追加 sys.path，确保可以找到 mlsnake
@@ -18,20 +16,22 @@ from snake_core import (
 from frame_stacking import MultiChannelFrameStacker
 
 
-class XuanceSnakeEnv(RawEnvironment):
-    """基于 mlsnake.snake_core 的 Xuance 环境封装（10x10，DQN，端到端）"""
+class XuanceSnakeEnv(gym.Env):
+    """Gymnasium-compatible Snake environment (no Xuance dependency).
+
+    简介(中文)：纯 Gymnasium 环境实现，去除对 Xuance 的继承，
+    保留原有 CHW 观测与渲染/统计接口，便于后续训练脚本直接对接。
+    """
 
     ACTION_MAP = {0: "left", 1: "straight", 2: "right"}
 
     def __init__(self, env_config):
-        super(XuanceSnakeEnv, self).__init__()
+        super().__init__()
 
         # 基本配置
-        self.env_id = getattr(env_config, "env_id", "snake-10x10-v0")
         self.width = int(getattr(env_config, "width", 10))
         self.height = int(getattr(env_config, "height", 10))
         self.max_episode_steps = int(getattr(env_config, "max_episode_steps", 500))
-        self.step_penalty = float(getattr(env_config, "step_penalty", -0.001))
         raw_frame_stack = int(getattr(env_config, "frame_stack", 4))
         if raw_frame_stack < 1:
             raise ValueError(f"frame_stack 必须 >= 1，当前为 {raw_frame_stack}")
@@ -43,12 +43,31 @@ class XuanceSnakeEnv(RawEnvironment):
                                    dtype=np.uint8)
         self.action_space = Discrete(3)
 
-        # 自适应生存奖励设置
-        self.long_survival_bonus_step = int(getattr(env_config, "long_survival_bonus_step", 0))
-        self.long_survival_bonus_reward = float(getattr(env_config, "long_survival_bonus_reward", 0.0))
+        # 奖励与塑形参数（新方案）
+        # 步进成本建议略大于0以抑制磨蹭，由配置传入
+        self.step_penalty = float(getattr(env_config, "step_penalty", -0.003))
+        # 吃食物奖励：基础值与随长度的次线性加成（sqrt）
+        self.base_food_reward = float(getattr(env_config, "base_food_reward", 1.0))
+        self.len_bonus_coef = float(getattr(env_config, "len_bonus_coef", 0.04))
+        # 速度加成：越快吃到下一粒食物奖励越高
+        self.speed_bonus_c = float(getattr(env_config, "food_speed_bonus_c", 0.5))
+        self.speed_bonus_T = int(getattr(env_config, "food_speed_bonus_T", 50))
+        # 潜在函数塑形：φ(s) = -dist(head, food)
+        self.use_potential_shaping = bool(getattr(env_config, "use_potential_shaping", True))
+        self.distance_coef = float(getattr(env_config, "distance_coef", 0.02))
+        self.shape_gamma = float(getattr(env_config, "shape_gamma", 0.99))
+        # 线性退火：让塑形与速度加成在训练后期淡出，避免长期主导
+        self.shape_anneal_from = int(getattr(env_config, "shape_anneal_from_steps", 100_000))
+        self.shape_anneal_duration = int(getattr(env_config, "shape_anneal_duration_steps", 400_000))
+        self.speed_anneal_from = int(getattr(env_config, "speed_anneal_from_steps", 100_000))
+        self.speed_anneal_duration = int(getattr(env_config, "speed_anneal_duration_steps", 400_000))
+
+        # 饿死判定阈值（默认200步未吃到食物）
+        self.max_starvation_steps = int(getattr(env_config, "max_starvation_steps", 200))
 
         # 运行时状态
         self._current_step = 0
+        self.global_steps = 0  # 跨 episode 的总步数，用于退火曲线
         self.episode_count = 0
         self.episode_scores_history = []
 
@@ -56,17 +75,36 @@ class XuanceSnakeEnv(RawEnvironment):
         self.last_food_steps = 0
         self.score = 0
         self.state: GameStateTuple = None  # type: ignore
-        self.last_food_distance = None  # 用于计算距离奖励
+        # 用于潜在函数塑形：上一步与当前食物的曼哈顿距离
+        self._prev_distance = None
 
         # 帧堆叠器：使用 MultiChannelFrameStacker（4通道）
         self.frame_stacker = MultiChannelFrameStacker(
             stack_size=self.frame_stack,
             channels=4
         )
-        
+        # 渲染配置：支持 'human'(pygame 窗口) 与 'rgb_array'(返回帧)
+        self.render_enabled = bool(getattr(env_config, "render", False))
+        self.render_mode = str(getattr(env_config, "render_mode", "human"))
+        self.render_fps = int(getattr(env_config, "fps", 30))
+        self._render_cell = int(getattr(env_config, "render_cell", 32))
+        # pygame 句柄
+        self._pg = None
+        self._pg_screen = None
+        self._pg_clock = None
+        self._pg_inited = False
+        # 最近一帧缓存
+        self._last_rgb = None  # 缓存最后一帧RGB（用于rgb_array返回）
+
         # 自动绘制配置
         self.auto_plot_food_curve = getattr(env_config, "auto_plot_food_curve", False)
         self.food_curve_path = getattr(env_config, "food_curve_path", None)
+        # 曲线更新频率（单位：episode），默认 100
+        try:
+            freq = int(getattr(env_config, "food_curve_update_every_episodes", 100))
+        except Exception:
+            freq = 100
+        self.food_curve_update_every = max(1, int(freq))
         
         # 复现性：根据配置设定种子
         self.seed(int(getattr(env_config, "env_seed", 1)))
@@ -78,14 +116,13 @@ class XuanceSnakeEnv(RawEnvironment):
         self.direction = "right"
         self.last_food_steps = 0
         self.score = 0
-        self.last_food_distance = None
 
         # 创建初始游戏状态（含外圈墙，自动生成食物）
         self.state = create_initial_state(self.width, self.height)
         
-        # 初始化距离跟踪
+        # 初始化距离：用于潜在函数塑形
         if self.state.food is not None:
-            self.last_food_distance = abs(self.state.head.x - self.state.food.x) + abs(self.state.head.y - self.state.food.y)
+            self._prev_distance = abs(self.state.head.x - self.state.food.x) + abs(self.state.head.y - self.state.food.y)
 
         # 初始化帧堆叠器：用初始帧填充frame_stack次
         initial_frame = self._get_single_frame()
@@ -98,6 +135,12 @@ class XuanceSnakeEnv(RawEnvironment):
             "episode_count": self.episode_count,
             "max_steps": self.max_episode_steps,
         }
+        # 在 human 模式下立即渲染一次，避免首次看到纯黑窗口
+        try:
+            if getattr(self, 'render_enabled', False) and str(getattr(self, 'render_mode', 'human')) == 'human':
+                self.render()
+        except Exception:
+            pass
         return observation, info
 
     def step(self, action):
@@ -123,11 +166,13 @@ class XuanceSnakeEnv(RawEnvironment):
             steps=self._current_step,
             score=self.score,
             last_food_steps=self.last_food_steps,
-            max_starvation_steps=200,
+            max_starvation_steps=self.max_starvation_steps,
         )
 
         # 是否吃到食物：从"有食物"变为"无食物"
         ate_food = (self.state.food is not None) and (new_state.food is None)
+        # 保存吃到食物前的“上次进食步数”（用于速度加成）
+        prev_last_food_steps = self.last_food_steps
 
         # 维护食物与计数
         if ate_food:
@@ -143,59 +188,77 @@ class XuanceSnakeEnv(RawEnvironment):
         terminated = bool(game_over)
         truncated = bool(self._current_step >= self.max_episode_steps)
 
-        # ========== 改进的奖励函数 ==========
+        # ========== 新的奖励函数（潜在函数塑形 + 速度加成） ==========
         reward = 0.0
+        r_food = 0.0
+        r_speed = 0.0
+        r_shape = 0.0
+        r_step = 0.0
+        r_death = 0.0
 
-        # 1. 吃食物奖励（基础 + 基于分数的缩放）
+        # 1) 吃食物奖励：基础 + 次线性长度项 + 速度加成
         if ate_food:
-            base_food_reward = 1.0
-            # 随着蛇变长，吃食物的奖励增加（鼓励持续成长）
-            food_reward = base_food_reward + 0.1 * self.score
-            reward += food_reward
-            # 重置距离跟踪
-            self.last_food_distance = None
+            len_bonus = self.len_bonus_coef * float(np.sqrt(max(self.score, 1)))
+            r_food = self.base_food_reward + len_bonus
+            if self.speed_bonus_T > 0:
+                # 线性退火速度加成权重
+                if self.speed_anneal_duration > 0:
+                    if self.global_steps <= self.speed_anneal_from:
+                        speed_factor = 1.0
+                    elif self.global_steps >= self.speed_anneal_from + self.speed_anneal_duration:
+                        speed_factor = 0.0
+                    else:
+                        speed_factor = 1.0 - (self.global_steps - self.speed_anneal_from) / float(self.speed_anneal_duration)
+                else:
+                    speed_factor = 1.0
+                speed_term = 1.0 - float(prev_last_food_steps) / float(self.speed_bonus_T)
+                r_speed = (self.speed_bonus_c * speed_factor) * max(0.0, speed_term)
+                reward += (r_food + r_speed)
+            # 重置塑形距离：避免因生成新食物导致立即给予负向塑形
+            if new_state.food is not None:
+                self._prev_distance = abs(new_state.head.x - new_state.food.x) + abs(new_state.head.y - new_state.food.y)
 
-        # 2. 距离奖励（鼓励接近食物）
-        if not ate_food and not terminated:
+        # 2) 潜在函数塑形（靠近食物获得奖励，远离受罚；策略等价）
+        if self.use_potential_shaping and not ate_food and not terminated:
             if self.state.food is not None and new_state.food is not None:
-                current_distance = abs(new_state.head.x - new_state.food.x) + abs(new_state.head.y - new_state.food.y)
-                if self.last_food_distance is not None:
-                    # 如果更接近食物，给予奖励；如果远离，给予小惩罚
-                    distance_change = self.last_food_distance - current_distance
-                    distance_reward = 0.02 * distance_change  # 每接近1步给0.02奖励
-                    reward += distance_reward
-                self.last_food_distance = current_distance
+                # φ(s) = -dist(head, food)
+                curr_dist = abs(self.state.head.x - self.state.food.x) + abs(self.state.head.y - self.state.food.y)
+                next_dist = abs(new_state.head.x - new_state.food.x) + abs(new_state.head.y - new_state.food.y)
+                phi_s = -float(curr_dist)
+                phi_sp = -float(next_dist)
+                # 线性退火 distance_coef
+                if self.shape_anneal_duration > 0:
+                    if self.global_steps <= self.shape_anneal_from:
+                        shape_factor = 1.0
+                    elif self.global_steps >= self.shape_anneal_from + self.shape_anneal_duration:
+                        shape_factor = 0.0
+                    else:
+                        shape_factor = 1.0 - (self.global_steps - self.shape_anneal_from) / float(self.shape_anneal_duration)
+                else:
+                    shape_factor = 1.0
+                r_shape = (self.distance_coef * shape_factor) * (self.shape_gamma * phi_sp - phi_s)
+                reward += r_shape
+                self._prev_distance = next_dist
             elif new_state.food is not None:
-                # 新生成食物，初始化距离
-                self.last_food_distance = abs(new_state.head.x - new_state.food.x) + abs(new_state.head.y - new_state.food.y)
+                # 初始化距离
+                self._prev_distance = abs(new_state.head.x - new_state.food.x) + abs(new_state.head.y - new_state.food.y)
 
-        # 3. 生存奖励（鼓励长期生存）
-        if not terminated:
-            survival_reward = 0.001  # 每存活一步给予小奖励
-            reward += survival_reward
-            if (
-                self.long_survival_bonus_step > 0
-                and self._current_step >= self.long_survival_bonus_step
-            ):
-                reward += self.long_survival_bonus_reward
-
-        # 4. 死亡惩罚（区分不同死亡原因）
+        # 3) 死亡惩罚（区分不同死亡原因）
         if terminated:
             if reason == 'hit_self':
-                death_penalty = -2.0  # 撞自己更严重
+                r_death = -2.0
             elif reason == 'hit_wall':
-                death_penalty = -1.5  # 撞墙稍轻
+                r_death = -1.5
             elif reason == 'starvation':
-                death_penalty = -1.0  # 饿死最轻（至少尝试了）
+                r_death = -1.0
             else:
-                death_penalty = -1.0
-            reward += death_penalty
+                r_death = -1.0
+            reward += r_death
 
-        # 5. 步进惩罚（已减小）
-        reward += self.step_penalty
-
-        # 6. 裁剪奖励范围
-        reward = float(np.clip(reward, -3.0, 5.0))
+        # 4) 每步时间成本
+        r_step = self.step_penalty
+        reward += r_step
+        # 不再裁剪reward，依赖系数确保数值范围可控
 
         # 更新内部状态
         self.state = new_state
@@ -208,30 +271,98 @@ class XuanceSnakeEnv(RawEnvironment):
         # 统计结算
         if terminated or truncated:
             self.episode_scores_history.append(self.score)
-            if len(self.episode_scores_history) % 100 == 0:
+            if len(self.episode_scores_history) % self.food_curve_update_every == 0:
                 # 自动绘制食物曲线（如果启用）
                 if self.auto_plot_food_curve and self.food_curve_path:
                     try:
                         self.plot_food_curve(self.food_curve_path)
-                    except Exception as e:
+                    except Exception:
                         # 静默失败，避免影响训练流程
                         pass
         
+        # human 模式：按需自动渲染（便于观察）。
+        try:
+            if getattr(self, 'render_enabled', False) and str(getattr(self, 'render_mode', 'human')) == 'human':
+                self.render()
+        except Exception:
+            pass
+        
+        # 退火系数（便于日志分析）
+        if self.shape_anneal_duration > 0:
+            if self.global_steps <= self.shape_anneal_from:
+                shape_factor = 1.0
+            elif self.global_steps >= self.shape_anneal_from + self.shape_anneal_duration:
+                shape_factor = 0.0
+            else:
+                shape_factor = 1.0 - (self.global_steps - self.shape_anneal_from) / float(self.shape_anneal_duration)
+        else:
+            shape_factor = 1.0
+        if self.speed_anneal_duration > 0:
+            if self.global_steps <= self.speed_anneal_from:
+                speed_factor = 1.0
+            elif self.global_steps >= self.speed_anneal_from + self.speed_anneal_duration:
+                speed_factor = 0.0
+            else:
+                speed_factor = 1.0 - (self.global_steps - self.speed_anneal_from) / float(self.speed_anneal_duration)
+        else:
+            speed_factor = 1.0
+
         info = {
             "current_step": self._current_step,
             "ate_food": ate_food,
             "reason": reason,
             "score": self.score,
             "is_success": False if (terminated or truncated) else True,
+            # 奖励拆分便于分析
+            "r_total": float(reward),
+            "r_food": float(r_food),
+            "r_speed": float(r_speed),
+            "r_shape": float(r_shape),
+            "r_step": float(r_step),
+            "r_death": float(r_death),
+            "shape_factor": float(shape_factor),
+            "speed_factor": float(speed_factor),
         }
+
+        # 全局步数推进
+        self.global_steps += 1
 
         return observation, reward, terminated, truncated, info
 
     def close(self):
-        pass
-
+        """释放渲染资源；human 模式下关闭 pygame 窗口。"""
+        try:
+            if getattr(self, '_pg_inited', False) and getattr(self, '_pg', None) is not None:
+                self._pg.quit()
+        except Exception:
+            pass
+        finally:
+            self._pg = None
+            self._pg_screen = None
+            self._pg_clock = None
+            self._pg_inited = False
+            self._last_rgb = None
+        
     def render(self):
-        pass
+        """渲染当前画面。
+
+        - 'human': 使用 pygame 窗口显示并返回 None。
+        - 'rgb_array': 返回 numpy RGB 数组 (H, W, 3)。
+        """
+        if self.state is None:
+            return None
+
+        mode = str(getattr(self, 'render_mode', 'human'))
+        if mode == 'human':
+            return self._render_with_pygame()
+        else:
+            rgb = self._build_rgb_image(
+                cell_size=max(8, int(self._render_cell)),
+                draw_grid=True,
+                draw_eyes=True,
+            )
+            self._last_rgb = rgb
+            return rgb
 
     def _get_single_frame(self):
         """获取单帧观测（C=4, H, W），uint8 0..255（CHW）"""
@@ -251,6 +382,233 @@ class XuanceSnakeEnv(RawEnvironment):
         # 直接返回 CHW（4, H, W），并放大到 0..255
         frame_chw = (grid * 255).astype(np.uint8)
         return frame_chw
+
+    # ---------- 渲染辅助 ----------
+    def _build_title(self) -> str:
+        """构造叠加标题文本（步数/得分/朝向）。"""
+        dir_str = getattr(self, "direction", "right")
+        return f"Episode {self.episode_count} | Step {self._current_step} | Score {self.score} | Dir {dir_str}"
+
+    def _build_rgb_image(self, cell_size: int = 24, draw_grid: bool = True, draw_eyes: bool = True) -> np.ndarray:
+        """将当前状态渲染为RGB图像（H*cell, W*cell, 3）。
+
+        English: Build a visually pleasing RGB frame for the current state.
+        中文：根据当前状态生成好看的RGB帧图像。
+        """
+        H, W = self.height, self.width
+        cell = int(max(4, cell_size))
+
+        # 颜色主题（BGR→RGB）
+        color_bg = np.array([15, 15, 20], dtype=np.uint8)
+        color_grid = np.array([35, 35, 40], dtype=np.uint8)
+        color_wall = np.array([60, 60, 75], dtype=np.uint8)
+        color_body = np.array([40, 170, 70], dtype=np.uint8)
+        color_head = np.array([230, 230, 60], dtype=np.uint8)
+        color_food = np.array([220, 70, 80], dtype=np.uint8)
+
+        # 小图（网格级）
+        img_small = np.tile(color_bg, (H, W, 1))
+
+        # 绘制墙体
+        if self.state.walls:
+            for wp in self.state.walls:
+                x, y = int(getattr(wp, 'x', wp[0])), int(getattr(wp, 'y', wp[1]))
+                if 0 <= x < W and 0 <= y < H:
+                    img_small[y, x] = color_wall
+
+        # 绘制蛇身（从蛇尾到蛇头，蛇头最后覆盖）
+        if self.state.snake_body:
+            for bp in self.state.snake_body[1:]:  # 排除蛇头
+                x, y = bp.x, bp.y
+                if 0 <= x < W and 0 <= y < H:
+                    img_small[y, x] = color_body
+
+        # 食物
+        if self.state.food is not None:
+            fx, fy = self.state.food.x, self.state.food.y
+            if 0 <= fx < W and 0 <= fy < H:
+                img_small[fy, fx] = color_food
+
+        # 蛇头（覆盖其所在格）
+        hx, hy = self.state.head.x, self.state.head.y
+        if 0 <= hx < W and 0 <= hy < H:
+            img_small[hy, hx] = color_head
+
+        # 放大到像素图
+        img = np.repeat(np.repeat(img_small, cell, axis=0), cell, axis=1)
+
+        # 网格线（轻微对比）
+        if draw_grid:
+            img[::cell, :, :] = color_grid
+            img[:, ::cell, :] = color_grid
+            # 外边框
+            img[0, :, :] = color_grid
+            img[-1, :, :] = color_grid
+            img[:, 0, :] = color_grid
+            img[:, -1, :] = color_grid
+
+        # 画“眼睛”表示朝向
+        if draw_eyes and (0 <= hx < W and 0 <= hy < H):
+            self._draw_eyes(img, hx, hy, cell)
+
+        return img
+
+    def _draw_eyes(self, img: np.ndarray, hx: int, hy: int, cell: int):
+        """在蛇头格子内绘制两个简洁的“眼睛”。"""
+        eye_color = np.array([255, 255, 255], dtype=np.uint8)
+        pupil_color = np.array([30, 30, 30], dtype=np.uint8)
+
+        # 头部像素区域
+        y0, y1 = hy * cell, (hy + 1) * cell
+        x0, x1 = hx * cell, (hx + 1) * cell
+
+        # 眼睛相对位置（按朝向调整）
+        d = max(2, cell // 6)  # 眼睛大小
+        off = max(2, cell // 5)
+        cx_left, cy_left = x0 + off, y0 + off
+        cx_right, cy_right = x1 - off, y0 + off
+
+        dir_now = getattr(self, "direction", "right")
+        if dir_now == "down":
+            cy_left = y1 - off
+            cy_right = y1 - off
+        elif dir_now == "left":
+            cx_left = x0 + off
+            cy_left = y0 + off
+            cx_right = x0 + off
+            cy_right = y1 - off
+        elif dir_now == "right":
+            cx_left = x1 - off
+            cy_left = y0 + off
+            cx_right = x1 - off
+            cy_right = y1 - off
+        else:  # up 已在默认
+            pass
+
+        # 绘制方形“眼睛”与瞳孔
+        self._fill_square(img, cy_left, cx_left, d, eye_color)
+        self._fill_square(img, cy_right, cx_right, d, eye_color)
+        self._fill_square(img, cy_left, cx_left, max(1, d // 2), pupil_color)
+        self._fill_square(img, cy_right, cx_right, max(1, d // 2), pupil_color)
+
+    @staticmethod
+    def _fill_square(img: np.ndarray, cy: int, cx: int, half: int, color: np.ndarray):
+        """在图像上绘制一个中心为(cy,cx)的实心小方块。"""
+        y0 = max(0, cy - half)
+        y1 = min(img.shape[0], cy + half)
+        x0 = max(0, cx - half)
+        x1 = min(img.shape[1], cx + half)
+        img[y0:y1, x0:x1] = color
+
+    # ---------- Pygame 渲染 ----------
+    def _ensure_pygame(self) -> bool:
+        if self._pg_inited:
+            return True
+        try:
+            import pygame as pg
+            self._pg = pg
+            pg.init()
+            cell = max(8, int(self._render_cell))
+            size = (self.width * cell, self.height * cell)
+            self._pg_screen = pg.display.set_mode(size)
+            pg.display.set_caption("Snake")
+            self._pg_clock = pg.time.Clock()
+            self._pg_inited = True
+            return True
+        except Exception:
+            self._pg_inited = False
+            return False
+
+    def _render_with_pygame(self):
+        # 若 pygame 不可用，降级：不报错，仅不显示窗口
+        if not self._ensure_pygame():
+            # 同步最新 rgb（便于调用方在失败时获取帧）
+            rgb = self._build_rgb_image(cell_size=max(8, int(self._render_cell)))
+            self._last_rgb = rgb
+            return None
+
+        pg = self._pg
+        screen = self._pg_screen
+        clock = self._pg_clock
+        cell = max(8, int(self._render_cell))
+
+        try:
+            pg.event.pump()
+        except Exception:
+            pass
+
+        # 颜色
+        # 调高对比度，避免看起来“全黑”
+        BG = (18, 18, 22)
+        GRID = (70, 70, 75)
+        WALL = (90, 90, 110)
+        BODY = (40, 170, 70)
+        HEAD = (230, 230, 60)
+        FOOD = (220, 70, 80)
+        WHITE = (255, 255, 255)
+        BLACK = (30, 30, 30)
+
+        screen.fill(BG)
+
+        # 网格线 + 外边框（1px）
+        for x in range(0, self.width * cell, cell):
+            pg.draw.line(screen, GRID, (x, 0), (x, self.height * cell), width=1)
+        for y in range(0, self.height * cell, cell):
+            pg.draw.line(screen, GRID, (0, y), (self.width * cell, y), width=1)
+        pg.draw.rect(screen, GRID, pg.Rect(0, 0, self.width * cell, self.height * cell), width=1)
+
+        # 墙体
+        if self.state.walls:
+            for wp in self.state.walls:
+                x = int(getattr(wp, 'x', wp[0]))
+                y = int(getattr(wp, 'y', wp[1]))
+                if 0 <= x < self.width and 0 <= y < self.height:
+                    pg.draw.rect(screen, WALL, pg.Rect(x * cell, y * cell, cell, cell))
+
+        # 身体（不含头）
+        if self.state.snake_body:
+            for bp in self.state.snake_body[1:]:
+                x, y = bp.x, bp.y
+                if 0 <= x < self.width and 0 <= y < self.height:
+                    pg.draw.rect(screen, BODY, pg.Rect(x * cell, y * cell, cell, cell))
+
+        # 食物
+        if self.state.food is not None:
+            fx, fy = self.state.food.x, self.state.food.y
+            if 0 <= fx < self.width and 0 <= fy < self.height:
+                pg.draw.rect(screen, FOOD, pg.Rect(fx * cell, fy * cell, cell, cell))
+
+        # 头部 + 眼睛
+        hx, hy = self.state.head.x, self.state.head.y
+        if 0 <= hx < self.width and 0 <= hy < self.height:
+            pg.draw.rect(screen, HEAD, pg.Rect(hx * cell, hy * cell, cell, cell))
+            d = max(2, cell // 6)
+            off = max(2, cell // 5)
+            dir_now = getattr(self, "direction", "right")
+            if dir_now == 'up':
+                pts = [(hx * cell + off, hy * cell + off), ((hx + 1) * cell - off, hy * cell + off)]
+            elif dir_now == 'down':
+                pts = [(hx * cell + off, (hy + 1) * cell - off), ((hx + 1) * cell - off, (hy + 1) * cell - off)]
+            elif dir_now == 'left':
+                pts = [(hx * cell + off, hy * cell + off), (hx * cell + off, (hy + 1) * cell - off)]
+            else:  # right
+                pts = [((hx + 1) * cell - off, hy * cell + off), ((hx + 1) * cell - off, (hy + 1) * cell - off)]
+            for (cx, cy) in pts:
+                pg.draw.rect(screen, WHITE, pg.Rect(cx - d, cy - d, 2 * d, 2 * d))
+                pg.draw.rect(screen, BLACK, pg.Rect(cx - d // 2, cy - d // 2, max(1, d), max(1, d)))
+
+        try:
+            pg.display.set_caption(self._build_title())
+        except Exception:
+            pass
+        pg.display.flip()
+
+        try:
+            clock.tick(max(1, int(self.render_fps)))
+        except Exception:
+            pass
+
+        return None
 
     def _get_obs(self):
         """获取帧堆叠观测（C, H, W），uint8，C=4*frame_stack（CHW）"""
@@ -309,6 +667,7 @@ class XuanceSnakeEnv(RawEnvironment):
         """绘制每episode吃到食物的曲线图"""
         try:
             import matplotlib.pyplot as plt
+            import os, tempfile
             # 确保中文字体支持（如果全局未设置）
             font_list = plt.rcParams.get('font.sans-serif', [])
             if not font_list or (isinstance(font_list, list) and len(font_list) == 0):
@@ -343,7 +702,21 @@ class XuanceSnakeEnv(RawEnvironment):
             plt.legend()
             plt.grid(True, alpha=0.3)
             plt.tight_layout()
-            plt.savefig(save_path, dpi=100)
+            # 原子写入，避免观察者看不到中途写入的文件
+            target_dir = os.path.dirname(os.path.abspath(save_path)) or "."
+            os.makedirs(target_dir, exist_ok=True)
+            with tempfile.NamedTemporaryFile(dir=target_dir, suffix=".png", delete=False) as tmp:
+                tmp_path = tmp.name
+            try:
+                plt.savefig(tmp_path, dpi=100)
+                # 原子替换到目标路径
+                os.replace(tmp_path, save_path)
+            finally:
+                try:
+                    if os.path.exists(tmp_path):
+                        os.remove(tmp_path)
+                except Exception:
+                    pass
             plt.close()
             return True
         except Exception as e:

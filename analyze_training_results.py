@@ -708,7 +708,7 @@ def generate_report(metrics: Dict[str, List[Tuple[float, float]]],
         # 针对得分波动巨大的建议
         if cv > 1.0:
             suggestions.append("### 5.3 针对得分波动巨大的建议\n")
-            suggestions.append("- **启用奖励归一化**: 设置 `use_rewnorm: True`，使用running mean/std归一化奖励")
+            suggestions.append("- **调整奖励尺度**: 适当缩放/裁剪奖励，减小方差（例如增大食物奖励，减小死亡惩罚）")
             suggestions.append("- **减小批次大小**: 当前 `batch_size=512` 较大，可以尝试减小（如256）以提高训练稳定性")
             suggestions.append("- **增加梯度裁剪**: 当前 `grad_clip_norm=0.5`，可以尝试更严格的值（如0.3）")
             suggestions.append("- **使用更稳定的优化器**: 考虑使用AdamW替代Adam，或降低学习率")

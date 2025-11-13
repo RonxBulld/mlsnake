@@ -1,73 +1,72 @@
-dl_toolbox: "torch"  # 深度学习后端。可选："torch"、"mindspore"、"tensorflow"（Xuance 基础配置）。
 project_name: "Snake_DQN"  # 项目名称，用于组织日志/模型目录与可视化面板显示。
-logger: "tensorboard"  # 日志记录器。可选："tensorboard" 或 "wandb"。
-device: "cuda:0"  # 运行设备（PyTorch："cpu" 或 "cuda:0"；参考 Xuance 基础配置说明）。
-render: False  # 是否渲染环境画面（训练时通常关闭以提升速度）。
-render_mode: "human"  # 渲染模式。可选："human"、"rgb_array"（Xuance 基础配置）。
-fps: 50  # 渲染帧率（仅在 render=True 时生效）。
-distributed_training: False  # 是否启用分布式/多卡训练（需配合框架的分布式运行方式）。
+logger: "tensorboard"  # 日志记录器："tensorboard" 或 "none"。
+device: "cuda:0"  # 运行设备（"cpu" 或 "cuda:0"）。
 
-# Environment config
-env_name: "SnakeEnv"  # 环境名称/类名（自定义环境的标识）。
-env_id: "snake-10x10-v0"  # 环境 ID（注册到 Gym/VecEnv 的字符串标识）。
+# Environment
 env_seed: 1  # 环境随机种子（影响初始状态与随机事件）。
-vectorize: "DummyVecEnv"  # 环境并行化方式。可选："DummyVecEnv"（线程）或 "SubprocVecEnv"（多进程）。
 max_episode_steps: 500  # 每个 episode 的最大步数上限。
 frame_stack: 8  # 帧堆叠数量，用于提供时序信息。
+render: False  # 是否渲染（human 模式将弹窗，rgb_array 返回帧）
+render_mode: "human"  # 支持 human（pygame）与 rgb_array。
+fps: 50  # 渲染帧率（仅在人类观察时使用）。
 auto_plot_food_curve: True  # 是否在每个 Episode 结束时自动绘制曲线
-food_curve_path: "./food_curve.png"  # 曲线图保存路径（可选，训练脚本会覆盖为绝对路径）
-long_survival_bonus_step: 100  # 达到该步数后额外给予生存奖励。
-long_survival_bonus_reward: 0.05  # 超过阈值后的额外持续奖励。
+food_curve_path: "./food_curve.png"  # 曲线图保存路径（训练脚本会覆盖为绝对路径）
+food_curve_update_every_episodes: 100  # 每多少局刷新一次 food_curve.png（仅当 auto_plot_food_curve 为 True 时生效）
 
-# 改进的奖励配置
-step_penalty: -0.001  # 步进惩罚（已减小）
+# Reward (new scheme)
+# 更直接的时间成本与密集塑形信号；去除了长期生存奖励与裁剪。
+step_penalty: -0.003           # 每步时间成本（抑制磨蹭）
+base_food_reward: 1.0          # 吃食物基础奖励
+len_bonus_coef: 0.04           # 次线性长度加成系数（sqrt(score)）
+use_potential_shaping: true    # 启用潜在函数塑形 φ(s) = -dist(head,food)
+distance_coef: 0.02            # 塑形系数k（靠近每格约+0.02）
+shape_gamma: 0.99              # 塑形折扣（建议与训练γ一致或接近）
+food_speed_bonus_c: 0.5        # 速度加成权重c
+food_speed_bonus_T: 50         # 速度加成时间窗口T（步），T内越快吃加成越高
+shape_anneal_from_steps: 100000      # 塑形退火起点（全局步数）
+shape_anneal_duration_steps: 400000  # 塑形线性退火时长
+speed_anneal_from_steps: 100000      # 速度加成退火起点
+speed_anneal_duration_steps: 400000  # 速度加成线性退火时长
+max_starvation_steps: 200            # 未吃到食物判定“饿死”的步数阈值
 
-# Algorithm config (DQN)
-agent: "SnakePerDuelingDDQN"  # 自定义的 PER + Double + Dueling 组合代理。
-policy: "Duel_Q_network"  # 策略/价值网络结构名称。
-learner: "SnakePerDDQLearner"  # 对应自定义学习器（仅用于记录）。
-representation: "AC_CNN_Atari"  # 表征网络类型（状态特征提取 backbone）。
+# DQN model
+kernels: [3, 3, 3]
+strides: [1, 1, 2]
+filters: [8, 16, 32]
+fc_hidden_sizes: [32, 16]
+activation: "relu"
 
-# Networking architecture
-kernels: [3, 3, 3]  # CNN 卷积核尺寸列表，保持局部空间信息。针对10x10网格优化：增加到3层以提取更复杂的特征模式，同时保持3x3卷积核捕获局部空间信息。
-strides: [1, 1, 2]  # CNN 步长列表。前两层stride=1保留10x10空间信息，第三层stride=2适度下采样到5x5，避免过早丢失空间细节。
-filters: [8, 16, 32]  # CNN 滤波器数量列表，通道数渐进式增长。降低初始宽度以提高参数效率：8→16→32的渐进增长更合理，适配32输入通道的时序信息。
-representation_hidden_size: [256, 128, 64]  # （保留）仅 MLP 表征使用，AC_CNN_Atari 不使用。
-fc_hidden_sizes: [32, 16]  # AC_CNN_Atari 的全连接隐藏层尺寸。降低宽度以提高参数效率：32→16的FC层足够处理CNN提取的特征，减少过拟合风险。
-q_hidden_size: [32, 16]  # Q 头的隐藏层尺寸列表（从表征到 Q 值）。降低宽度以提高参数效率：32→16的Q头尺寸匹配FC层输出，保持网络一致性。
-activation: "relu"  # 隐藏层激活函数（如 "relu"、"tanh" 等）。
+# Training
+seed: 1
+buffer_size: 50000
+batch_size: 256
+learning_rate: 0.0002
+gamma: 0.99
 
-# Training parameters
-seed: 1  # 全局随机种子（影响参数初始化、采样顺序等）。
-parallels: 1  # 并行环境数量（与 vectorize 一起决定采样吞吐）。
-buffer_size: 20000  # 经验回放池容量（增大以提供更稳定的训练样本）。
-batch_size: 256  # 较小批量以提升样本多样性、降低梯度方差。
-learning_rate: 0.0003  # 更低的学习率配合 PER，减少过估计振荡。
-gamma: 0.99  # 折扣因子 γ，用于估计回报。
+start_greedy: 1.0
+end_greedy: 0.05
+decay_step_greedy: 150000
+sync_frequency: 500
+training_frequency: 8
+running_steps: 1000000
+start_training: 10000
+episode_log_interval: 100  # 训练控制台区间统计的窗口宽度（每 N 局打印一次汇总）
 
-start_greedy: 1.0  # ε-贪心的初始值（探索概率起点）。
-end_greedy: 0.05  # ε-贪心的最终值（探索概率下限）。
-decay_step_greedy: 100000  # 更长的 ε 衰减窗口，避免过早收敛到次优策略。
-sync_frequency: 500  # 目标网络同步频率（更频繁同步以稳定训练）。
-training_frequency: 8  # 更频繁地训练更新。
-running_steps: 200000  # 总训练环境步数。
-start_training: 5000  # 开始训练前的预收集步数（warm-up）。
+use_grad_clip: True
+grad_clip_norm: 1.0
+use_actions_mask: False
 
-use_grad_clip: True  # 是否对梯度进行裁剪（稳定训练）。
-grad_clip_norm: 0.3  # 更严格的梯度裁剪以压制梯度爆炸。
-use_actions_mask: False  # 是否使用动作掩码（在存在非法/不可用动作时屏蔽）。
-use_obsnorm: True  # 是否对观测进行归一化（running mean/std）。
-use_rewnorm: True  # 是否对奖励进行归一化（running mean/std）。
-obsnorm_range: 5  # 观测归一化的裁剪范围。
-rewnorm_range: 5  # 奖励归一化的裁剪范围。
+# PER & target update
+PER_alpha: 0.6
+PER_beta0: 0.6
+target_update_type: "soft"
+target_tau: 0.003
 
-# Prioritized replay & target update
-PER_alpha: 0.6  # 采样分布温度。
-PER_beta0: 0.4  # 重要性采样初值，将在训练中逐渐递增至 1.0。
-target_update_type: "soft"  # soft 表示按比例更新目标网络，hard 表示固定频率复制。
-target_tau: 0.005  # soft update 系数。
+# Recency sampling
+# 越新的样本越容易被采样：0 表示关闭；0.3 表示在 [0.7, 1.3] 区间内按新旧线性缩放优先级。
+recency_bias: 0.3
+recency_power: 1.0
 
 # Save / Log
-log_dir: "./logs/snake_dqn/"  # 日志与评估结果的保存目录（如 tensorboard 日志）。
-model_dir: "./models/snake_dqn/"  # 训练权重与检查点保存目录。
-
+log_dir: "./logs/snake_dqn/"
+model_dir: "./models/snake_dqn/"
