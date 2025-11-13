@@ -29,6 +29,13 @@ MLSnake 项目指南
    - 曲线：`food_curve.png`、`snake_rewards_final.png`
 3) 打开 TensorBoard：`tensorboard --logdir logs/snake_dqn`
 
+可选：通过环境变量或参数指定自定义配置文件路径（如你在本地复制并修改了配置）：
+
+- 使用环境变量：`SNAKE_CONFIG=path/to/your_config.yaml python3 train_snake_dqn.py`
+- 或者：`python3 train_snake_dqn.py path/to/your_config.yaml`
+
+默认提供且建议使用的唯一配置为：`snake_env_config.yaml`（已合并最新调优项：更大回放、放缓的探索/β 退火、AMP、目标网 τ 预热、并行采样等）。
+
 配置说明（`snake_env_config.yaml`）
 -------------------------------
 - 通用

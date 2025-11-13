@@ -1,4 +1,5 @@
 import os
+import sys
 import ast
 import random
 from argparse import Namespace
@@ -88,7 +89,11 @@ def _set_global_seeds(seed: int):
 
 def train():
     # 读取配置（无需 Xuance）
-    cfg_dict = _read_simple_yaml("snake_env_config.yaml")
+    # 允许通过环境变量或命令行参数覆盖配置路径
+    cfg_path = os.environ.get("SNAKE_CONFIG", "snake_env_config.yaml")
+    if len(sys.argv) > 1 and os.path.isfile(sys.argv[1]):
+        cfg_path = sys.argv[1]
+    cfg_dict = _read_simple_yaml(cfg_path)
     configs = Namespace(**cfg_dict)
 
     # 仅支持离线保存图像：固定使用 Agg 后端，避免任何 GUI 依赖
@@ -105,8 +110,18 @@ def train():
 
     # 设置种子
     _set_global_seeds(int(getattr(configs, 'seed', 1)))
+    # 可选：限制/放大 PyTorch CPU 线程数（仅当配置提供时）
+    try:
+        import torch as _torch
+        tnt = getattr(configs, 'torch_num_threads', None)
+        if tnt is not None:
+            _torch.set_num_threads(int(tnt))
+            print(f"已设置 PyTorch CPU 线程数: {int(tnt)}")
+    except Exception:
+        pass
 
-    # 创建设备友好的 Gym 环境
+    # 创建设备友好的 Gym 环境（单环境实例，用于空间/可视化；
+    # 多环境并行时，真正的采样在智能体内部创建的 VectorEnv 中进行）
     env = XuanceSnakeEnv(configs)
     print("环境创建成功！")
     print(f"已启用自动绘制食物曲线，曲线图将保存至: {plot_path}")
@@ -118,8 +133,15 @@ def train():
 
     agent = SnakePerDuelingDDQNAgent(config=cfg_dict, env=env, logger=logger)
     print("SnakePerDuelingDDQN 智能体创建成功！")
+    try:
+        num_envs = int(getattr(configs, 'num_envs', 1))
+    except Exception:
+        num_envs = 1
+    print(f"计算设备: {str(agent.device)} | AMP: {bool(getattr(agent,'use_amp', False))} | 并行环境数: {num_envs}")
 
     print("开始训练...")
+    if cfg_path != "snake_env_config.yaml":
+        print(f"使用自定义配置文件: {cfg_path}")
     total_steps = int(getattr(configs, 'running_steps', 200000))
 
     # Console progress settings (no extra deps)
@@ -233,15 +255,22 @@ def train():
     model_path = os.path.join(model_dir, "snake_dqn.pth")
     agent.save_model(model_path)
     
-    # 训练结束后绘制最终图表
-    env = env
-    if hasattr(env, 'plot_food_curve'):
-        if env.plot_food_curve(plot_path):
-            print(f"最终食物曲线图已保存至: {plot_path}")
-    if hasattr(env, 'plot_rewards_curve'):
-        final_plot_path = os.path.join(script_dir, "snake_rewards_final.png")
-        env.plot_rewards_curve(final_plot_path)
-        print(f"最终食物/奖励(foods per episode)曲线图已保存至: {final_plot_path}")
+    # 训练结束后绘制最终图表（仅单环境模式；多环境模式下避免多进程并行写入冲突）
+    try:
+        num_envs = int(getattr(configs, 'num_envs', 1))
+    except Exception:
+        num_envs = 1
+    if num_envs <= 1:
+        env = env
+        if hasattr(env, 'plot_food_curve'):
+            if env.plot_food_curve(plot_path):
+                print(f"最终食物曲线图已保存至: {plot_path}")
+        if hasattr(env, 'plot_rewards_curve'):
+            final_plot_path = os.path.join(script_dir, "snake_rewards_final.png")
+            env.plot_rewards_curve(final_plot_path)
+            print(f"最终食物/奖励(foods per episode)曲线图已保存至: {final_plot_path}")
+    else:
+        print("并行环境训练完成：为避免竞争写入，已跳过自动曲线绘制。可运行 'python analyze_training_results.py logs/snake_dqn' 生成汇总图表。")
     
     print("训练完成！")
     try:

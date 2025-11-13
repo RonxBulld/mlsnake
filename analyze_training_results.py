@@ -775,13 +775,22 @@ def main():
     script_dir = os.path.dirname(os.path.abspath(__file__))
     log_dir = os.path.join(script_dir, 'logs', 'snake_dqn')
     
-    # 查找最新的训练运行目录
+    # 查找最新的训练运行目录（按事件文件修改时间而非名称）
     if os.path.exists(log_dir):
-        subdirs = [d for d in os.listdir(log_dir) if os.path.isdir(os.path.join(log_dir, d))]
-        if subdirs:
-            # 使用最新的目录（按名称排序）
-            latest_dir = sorted(subdirs)[-1]
-            log_dir = os.path.join(log_dir, latest_dir)
+        candidates = []
+        for d in os.listdir(log_dir):
+            p = os.path.join(log_dir, d)
+            if not os.path.isdir(p):
+                continue
+            # 搜索该目录下的 tfevents 文件并记录最近修改时间
+            event_files = glob.glob(os.path.join(p, "**/events.out.tfevents.*"), recursive=True)
+            if not event_files:
+                continue
+            latest_mtime = max(os.path.getmtime(f) for f in event_files)
+            candidates.append((latest_mtime, p))
+        if candidates:
+            candidates.sort(key=lambda x: x[0])
+            log_dir = candidates[-1][1]
             print(f"使用日志目录: {log_dir}")
         else:
             log_dir = os.path.join(script_dir, 'logs', 'snake_dqn')
