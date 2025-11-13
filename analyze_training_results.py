@@ -240,14 +240,22 @@ def generate_visualizations(metrics: Dict[str, List[Tuple[float, float]]],
     # 提取关键指标
     episode_rewards = None
     episode_steps = None
+    episode_foods = None  # 新增：每局吃到的食物数（随全局步记录）
+    # 新增：窗口级停止原因计数（window/end_reasons/*）
+    end_reason_series: Dict[str, List[Tuple[float, float]]] = {}
     
-    # 查找奖励和步数指标
+    # 查找奖励、步数、食物与停止原因指标
     for tag, values in metrics.items():
         tag_lower = tag.lower()
         if 'reward' in tag_lower or 'return' in tag_lower:
             episode_rewards = values
         elif 'step' in tag_lower and 'episode' in tag_lower:
             episode_steps = values
+        elif tag_lower.endswith('/foods') or tag_lower.endswith('episode/foods') or tag_lower == 'episode/foods':
+            episode_foods = values
+        elif tag_lower.startswith('window/end_reasons/'):
+            reason = tag.split('/', 2)[-1]
+            end_reason_series[reason] = values
     
     # 创建综合图表 - 增加到更大的尺寸以容纳更多子图
     fig = plt.figure(figsize=(20, 14))
@@ -312,7 +320,27 @@ def generate_visualizations(metrics: Dict[str, List[Tuple[float, float]]],
         ax2.set_title('Episode Steps')
         ax2.legend()
         ax2.grid(True, alpha=0.3)
-    
+
+    # 2b. Foods per Episode（随训练步的记录）
+    if episode_foods:
+        ax2b = plt.subplot(3, 3, 5)  # 占用原“波动性分析”位置，后移波动性到 6
+        f_steps, foods_vals = zip(*episode_foods)
+        f_steps = np.array(f_steps)
+        foods_vals = np.array(foods_vals)
+        ax2b.plot(f_steps, foods_vals, color='#1f77b4', alpha=0.4, linewidth=0.8, label='Foods per Episode')
+        if len(foods_vals) >= 10:
+            w = min(100, max(10, len(foods_vals)//20))
+            kernel = np.ones(w) / w
+            ma = np.convolve(foods_vals, kernel, mode='valid')
+            ax2b.plot(f_steps[w-1:], ma, color='#d62728', linewidth=2, label=f'MA({w})')
+        cum_avg = np.cumsum(foods_vals) / np.arange(1, len(foods_vals)+1)
+        ax2b.plot(f_steps, cum_avg, color='#2ca02c', linestyle='--', linewidth=1.2, label='Cumulative Avg')
+        ax2b.set_xlabel('Global Step')
+        ax2b.set_ylabel('Foods')
+        ax2b.set_title('Foods per Episode (by global step)')
+        ax2b.legend(fontsize=8)
+        ax2b.grid(True, alpha=0.3)
+
     # 3. 最高得分趋势（滚动最大值）
     if episode_rewards:
         ax3 = plt.subplot(3, 3, 3)
@@ -355,7 +383,9 @@ def generate_visualizations(metrics: Dict[str, List[Tuple[float, float]]],
     
     # 5. 波动性分析（滚动标准差和变异系数）
     if episode_rewards:
-        ax5 = plt.subplot(3, 3, 5)
+        # 若 5 已被 Foods 占用，则挪到 8；否则仍用 5
+        target_slot = 8 if episode_foods else 5
+        ax5 = plt.subplot(3, 3, target_slot)
         _, rewards = zip(*episode_rewards)
         rewards = np.array(rewards)
         volatility = analyze_volatility(list(rewards))
@@ -375,8 +405,9 @@ def generate_visualizations(metrics: Dict[str, List[Tuple[float, float]]],
             ax5_twin.legend(loc='upper right')
             ax5.grid(True, alpha=0.3)
     
-    # 6. Steps 分布直方图
+    # 6. Steps 分布直方图（若 6 被占用则挪到 4/5 已占用，优先 6 保持不变）
     if episode_steps:
+        # 若上一步把波动性挪到了 6，则用 4/6 冲突，保留原 6 即可
         ax6 = plt.subplot(3, 3, 6)
         _, step_values = zip(*episode_steps)
         step_values = np.array(step_values)
@@ -389,57 +420,56 @@ def generate_visualizations(metrics: Dict[str, List[Tuple[float, float]]],
         ax6.legend()
         ax6.grid(True, alpha=0.3)
     
-    # 7. 前20% vs 后80%对比分析
-    if episode_rewards:
+    # 7. 窗口级停止原因计数（堆叠面积图）
+    if end_reason_series:
         ax7 = plt.subplot(3, 3, 7)
+        # 对齐窗口步（episode_end 序号）
+        # 收集所有窗口步
+        all_steps = sorted({int(s) for series in end_reason_series.values() for (s, _) in series})
+        reasons = sorted(end_reason_series.keys())
+        # 构造各原因与步对应的值矩阵
+        values_matrix = []
+        for reason in reasons:
+            series = dict((int(s), float(v)) for (s, v) in end_reason_series[reason])
+            values_matrix.append([series.get(step, 0.0) for step in all_steps])
+        values_matrix = np.array(values_matrix)
+        # 颜色映射
+        color_map = {
+            'hit_wall': '#ff7f0e',
+            'hit_self': '#1f77b4',
+            'starvation': '#2ca02c',
+            'time_limit': '#9467bd',
+            'unknown': '#7f7f7f',
+        }
+        colors = [color_map.get(r, None) for r in reasons]
+        ax7.stackplot(all_steps, *values_matrix, labels=reasons, colors=colors)
+        ax7.set_xlabel('Episode (window end)')
+        ax7.set_ylabel('Count per window')
+        ax7.set_title('End Reasons per Window (stacked)')
+        ax7.legend(fontsize=8, loc='upper left')
+        ax7.grid(True, alpha=0.3)
+    
+    # 8. 早晚阶段比较（保留但后移至 8，若 rewards 足够）
+    if (not episode_foods) and episode_rewards and len(episode_rewards) > 50:
+        ax8 = plt.subplot(3, 3, 8)
         _, rewards = zip(*episode_rewards)
         rewards = np.array(rewards)
         split_analysis = analyze_early_late_split(list(rewards), 0.2)
-        
         if split_analysis:
             categories = ['Mean', 'Max', 'Std']
             early_values = [split_analysis['early_mean'], split_analysis['early_max'], split_analysis['early_std']]
             late_values = [split_analysis['late_mean'], split_analysis['late_max'], split_analysis['late_std']]
-            
             x = np.arange(len(categories))
             width = 0.35
-            
-            ax7.bar(x - width/2, early_values, width, label='Early 20%', alpha=0.7, color='orange')
-            ax7.bar(x + width/2, late_values, width, label='Late 80%', alpha=0.7, color='purple')
-            
-            ax7.set_xlabel('Metric')
-            ax7.set_ylabel('Value')
-            ax7.set_title('Early 20% vs Late 80% Comparison')
-            ax7.set_xticks(x)
-            ax7.set_xticklabels(categories)
-            ax7.legend()
-            ax7.grid(True, alpha=0.3, axis='y')
-    
-    # 8. 训练进度对比（如果有多个阶段）
-    if episode_rewards and len(episode_rewards) > 200:
-        ax8 = plt.subplot(3, 3, 8)
-        _, rewards = zip(*episode_rewards)
-        rewards = np.array(rewards)
-        
-        # 分成几个阶段
-        n_stages = 4
-        stage_size = len(rewards) // n_stages
-        stage_means = []
-        stage_labels = []
-        
-        for i in range(n_stages):
-            start_idx = i * stage_size
-            end_idx = (i + 1) * stage_size if i < n_stages - 1 else len(rewards)
-            stage_rewards = rewards[start_idx:end_idx]
-            stage_means.append(np.mean(stage_rewards))
-            stage_labels.append(f'Stage {i+1}\n(Ep {start_idx}-{end_idx-1})')
-        
-        ax8.bar(range(n_stages), stage_means, alpha=0.7, color=['blue', 'green', 'orange', 'red'])
-        ax8.set_xticks(range(n_stages))
-        ax8.set_xticklabels(stage_labels)
-        ax8.set_ylabel('Mean Reward')
-        ax8.set_title('Training Progress by Stage')
-        ax8.grid(True, alpha=0.3, axis='y')
+            ax8.bar(x - width/2, early_values, width, label='Early 20%', alpha=0.7, color='orange')
+            ax8.bar(x + width/2, late_values, width, label='Late 80%', alpha=0.7, color='purple')
+            ax8.set_xlabel('Metric')
+            ax8.set_ylabel('Value')
+            ax8.set_title('Early 20% vs Late 80% Comparison')
+            ax8.set_xticks(x)
+            ax8.set_xticklabels(categories)
+            ax8.legend()
+            ax8.grid(True, alpha=0.3, axis='y')
     
     # 9. 所有可用指标的概览
     ax9 = plt.subplot(3, 3, 9)
@@ -510,6 +540,8 @@ def generate_report(metrics: Dict[str, List[Tuple[float, float]]],
     
     episode_rewards = None
     episode_steps = None
+    episode_foods = None
+    end_reason_series: Dict[str, List[Tuple[float, float]]] = {}
     
     for tag, values in metrics.items():
         tag_lower = tag.lower()
@@ -517,6 +549,11 @@ def generate_report(metrics: Dict[str, List[Tuple[float, float]]],
             episode_rewards = values
         elif 'step' in tag_lower and 'episode' in tag_lower:
             episode_steps = values
+        elif tag_lower.endswith('/foods') or tag_lower.endswith('episode/foods') or tag_lower == 'episode/foods':
+            episode_foods = values
+        elif tag_lower.startswith('window/end_reasons/'):
+            reason = tag.split('/', 2)[-1]
+            end_reason_series[reason] = values
     
     if episode_rewards:
         report_lines.append("### 2.1 Episode Rewards 统计\n")
@@ -558,6 +595,41 @@ def generate_report(metrics: Dict[str, List[Tuple[float, float]]],
         report_lines.append(f"| 最小步数 | {stats.get('min', 0):.0f} |\n")
         report_lines.append(f"| 最大步数 | {stats.get('max', 0):.0f} |\n")
         report_lines.append(f"| 中位数 | {stats.get('median', 0):.2f} |\n")
+    
+    if episode_foods:
+        report_lines.append("\n### 2.3 每局食物数统计 (TensorBoard: episode/foods)\n")
+        _, foods_vals = zip(*episode_foods)
+        foods_vals = list(foods_vals)
+        stats = calculate_statistics(foods_vals)
+        report_lines.append("| 统计量 | 值 |\n")
+        report_lines.append("|--------|-----|\n")
+        report_lines.append(f"| 平均食物数 | {stats.get('mean', 0):.4f} |\n")
+        report_lines.append(f"| 标准差 | {stats.get('std', 0):.4f} |\n")
+        report_lines.append(f"| 最小值 | {stats.get('min', 0):.4f} |\n")
+        report_lines.append(f"| 最大值 | {stats.get('max', 0):.4f} |\n")
+        report_lines.append(f"| 中位数 | {stats.get('median', 0):.4f} |\n")
+    
+    if end_reason_series:
+        report_lines.append("\n### 2.4 停止原因统计（窗口聚合，TensorBoard: window/end_reasons/*）\n")
+        # 汇总各原因总次数（跨所有窗口求和）
+        totals = {}
+        for reason, series in end_reason_series.items():
+            totals[reason] = float(np.sum([v for (_, v) in series]))
+        grand_total = max(1.0, float(np.sum(list(totals.values()))))
+        report_lines.append("| 原因 | 总次数 | 占比(%) |\n")
+        report_lines.append("|------|-------:|-------:|\n")
+        for reason, tot in sorted(totals.items(), key=lambda x: -x[1]):
+            pct = 100.0 * tot / grand_total
+            zh = {
+                'hit_wall': '撞墙',
+                'hit_self': '撞身体',
+                'starvation': '长时间未进食',
+                'time_limit': '时间上限',
+                'unknown': '其他',
+            }.get(reason, reason)
+            report_lines.append(f"| {zh} | {int(tot)} | {pct:.2f}% |\n")
+        top_reason = max(totals.items(), key=lambda x: x[1])[0] if totals else 'N/A'
+        report_lines.append(f"\n- 主要停止原因: **{top_reason}**\n")
     
     # 3. 所有可用指标
     report_lines.append("\n## 3. 所有可用指标\n")
