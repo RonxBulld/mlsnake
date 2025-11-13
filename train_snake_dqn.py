@@ -165,6 +165,14 @@ def train():
     window_max_foods = 0
     window_max_steps = 0
     all_time_max_foods = 0  # 历史最高单局吃到食物数（从训练开始累计）
+    # 新增：区间内停止原因计数
+    window_reason_counts = {
+        'hit_wall': 0,
+        'hit_self': 0,
+        'starvation': 0,
+        'time_limit': 0,
+        'unknown': 0,
+    }
 
     def _print_window_summary():
         # 打印当前窗口统计并重置窗口（内部工具函数）
@@ -174,14 +182,45 @@ def train():
             return
         avg_foods = window_sum_foods / float(max(1, window_count))
         avg_steps = window_sum_steps / float(max(1, window_count))
+        # 停止原因中文标签映射
+        reason_labels = {
+            'hit_wall': '撞墙',
+            'hit_self': '撞身体',
+            'starvation': '长时间未进食',
+            'time_limit': '时间上限',
+            'unknown': '其他',
+        }
+        # 仅展示出现过的原因
+        reason_parts = []
+        for k, v in window_reason_counts.items():
+            if v > 0:
+                reason_parts.append(f"{reason_labels.get(k, k)} {v}")
+        reasons_text = " | ".join(reason_parts) if reason_parts else "无"
+
         print(
             f"[第 {window_start_ep}~{window_end_ep} 局] "
             f"区间内平均每局吃到食物: {avg_foods:.2f} | "
             f"区间内单局最高吃到食物: {window_max_foods} | "
             f"区间内平均每局步数: {avg_steps:.2f} | "
             f"区间内单局最高步数: {window_max_steps} | "
-            f"历史最高单局吃到食物: {all_time_max_foods}"
+            f"历史最高单局吃到食物: {all_time_max_foods} | "
+            f"停止原因统计: {reasons_text}"
         )
+        # 将区间停止原因计数写入 TensorBoard（x 轴使用区间结束的 episode 序号）
+        try:
+            logger.add_scalars(
+                "window/end_reasons",
+                {
+                    'hit_wall': int(window_reason_counts.get('hit_wall', 0)),
+                    'hit_self': int(window_reason_counts.get('hit_self', 0)),
+                    'starvation': int(window_reason_counts.get('starvation', 0)),
+                    'time_limit': int(window_reason_counts.get('time_limit', 0)),
+                    'unknown': int(window_reason_counts.get('unknown', 0)),
+                },
+                window_end_ep,
+            )
+        except Exception:
+            pass
         # 重置下一窗口
         window_count = 0
         window_start_ep = window_end_ep + 1
@@ -189,6 +228,8 @@ def train():
         window_sum_steps = 0
         window_max_foods = 0
         window_max_steps = 0
+        for k in list(window_reason_counts.keys()):
+            window_reason_counts[k] = 0
 
     def _on_progress(stats: dict):
         if not use_console_progress:
@@ -225,6 +266,13 @@ def train():
                 window_max_steps = ep_len
             if all_time > all_time_max_foods:
                 all_time_max_foods = all_time
+
+            # 统计本局停止原因
+            end_reason = stats.get('end_reason', None)
+            key = str(end_reason) if (end_reason is not None and str(end_reason) != '') else 'unknown'
+            if key not in window_reason_counts:
+                window_reason_counts[key] = 0
+            window_reason_counts[key] += 1
 
             if window_count >= max(1, episode_log_interval):
                 _print_window_summary()

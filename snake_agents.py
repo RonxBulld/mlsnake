@@ -345,6 +345,12 @@ class SnakePerDuelingDDQNAgent:
 
             if done:
                 self.episode += 1
+                # 推断本局结束原因：优先使用环境 info 的 reason；若为时间上限则为 'time_limit'
+                try:
+                    end_reason = info.get("reason", None)
+                except Exception:
+                    end_reason = None
+                # 计算后再重置环境，确保不丢失本局信息
                 obs, _ = self.env.reset()
                 if self.logger is not None:
                     try:
@@ -383,6 +389,8 @@ class SnakePerDuelingDDQNAgent:
                                 "max_foods_ever": int(max_foods_ever),
                                 "ep_len": int(ep_len),
                                 "ep_return": float(ep_reward),
+                                # 新增：本局停止原因（'hit_wall'/'hit_self'/'starvation'/'time_limit'/None）
+                                "end_reason": end_reason,
                             }
                         )
                     except Exception:
@@ -531,6 +539,33 @@ class SnakePerDuelingDDQNAgent:
                 done_idx = np.where(dones)[0].tolist()
                 for i in done_idx:
                     self.episode += 1
+                    # 解析本局结束原因：优先从 infos 中提取；若无则根据 terminated/truncated 推断
+                    end_reason = None
+                    try:
+                        # Gymnasium VectorEnv 在部分版本中会返回 dict of arrays；也可能包含 final_info
+                        if isinstance(infos, dict):
+                            if 'final_info' in infos and infos['final_info'] is not None:
+                                fi = infos['final_info'][i]
+                                if fi is not None and isinstance(fi, dict):
+                                    end_reason = fi.get('reason', None)
+                            if end_reason is None and 'reason' in infos:
+                                # 直接取按 env 索引的 reason
+                                rvec = infos['reason']
+                                try:
+                                    end_reason = rvec[i]
+                                except Exception:
+                                    pass
+                    except Exception:
+                        end_reason = None
+                    # Fallback 基于终止/截断标志
+                    try:
+                        if end_reason is None:
+                            if bool(terms[i]):
+                                end_reason = 'terminal'
+                            elif bool(truncs[i]):
+                                end_reason = 'time_limit'
+                    except Exception:
+                        pass
                     # Log episode summaries per env
                     if self.logger is not None:
                         try:
@@ -566,6 +601,8 @@ class SnakePerDuelingDDQNAgent:
                                     "max_foods_ever": int(max_foods_ever),
                                     "ep_len": int(ep_lengths[i]),
                                     "ep_return": float(ep_rewards[i]),
+                                    # 新增：本局停止原因（'hit_wall'/'hit_self'/'starvation'/'time_limit'/None/terminal）
+                                    "end_reason": end_reason,
                                 }
                             )
                         except Exception:

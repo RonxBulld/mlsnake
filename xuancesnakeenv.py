@@ -187,6 +187,9 @@ class XuanceSnakeEnv(gym.Env):
         # 终止与截断
         terminated = bool(game_over)
         truncated = bool(self._current_step >= self.max_episode_steps)
+        # 若为时间上限导致的截断，则将原因标记为 time_limit（用于统计）
+        if truncated and not terminated:
+            reason = 'time_limit'
 
         # ========== 新的奖励函数（潜在函数塑形 + 速度加成） ==========
         reward = 0.0
@@ -310,6 +313,7 @@ class XuanceSnakeEnv(gym.Env):
         info = {
             "current_step": self._current_step,
             "ate_food": ate_food,
+            # reason 将在 episode 结束时为 'hit_self'/'hit_wall'/'starvation' 或 'time_limit'
             "reason": reason,
             "score": self.score,
             "is_success": False if (terminated or truncated) else True,
