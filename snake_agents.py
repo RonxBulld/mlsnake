@@ -8,12 +8,18 @@ from __future__ import annotations
 import numpy as np
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 from types import SimpleNamespace
 from typing import Callable, Optional, Dict, Any, Sequence
 import time
 
-from dqn_models import DuelingDQN
+from dqn_models import DuelingDQN, DuelingQRDQN
 from replay_buffer import PrioritizedReplayBuffer, Transition
+from schedules import (
+    Schedule,
+    constant_schedule,
+    linear_schedule,
+)
 
 
 def _as_namespace(d: dict) -> SimpleNamespace:
@@ -85,9 +91,36 @@ class SnakePerDuelingDDQNAgent:
         self.target.load_state_dict(self.online.state_dict())
         self.target.eval()
 
-        # Optim
-        lr = float(getattr(config, "learning_rate", 2e-4))
-        self.optimizer = torch.optim.Adam(self.online.parameters(), lr=lr, eps=1e-5)
+        # ----- Optim & schedules -----
+        base_lr = float(getattr(config, "learning_rate", 2e-4))
+        # Learning rate schedule：默认恒定，可选 warmup + 线性衰减
+        warmup_steps = int(getattr(config, "lr_warmup_steps", 0))
+        decay_from = int(getattr(config, "lr_decay_from_steps", 0))
+        decay_steps = int(getattr(config, "lr_decay_steps", 0))
+        lr_final_factor = float(getattr(config, "lr_final_factor", 1.0))
+
+        if warmup_steps <= 0 and (decay_steps <= 0 or lr_final_factor == 1.0):
+            # 纯常数学习率（保持与原始实现一致）
+            self.lr_schedule: Schedule = constant_schedule(base_lr)
+        else:
+            # 分段：warmup -> plateau -> decay
+            def _lr_fn(t: int) -> float:
+                t = int(t)
+                # 1) Warmup：从 0 -> base_lr
+                if warmup_steps > 0 and t < warmup_steps:
+                    return base_lr * (t / float(max(1, warmup_steps)))
+                # 2) Plateau：保持 base_lr，直到进入衰减区间
+                if decay_steps <= 0 or t < decay_from:
+                    return base_lr
+                # 3) Linear decay：base_lr -> base_lr * lr_final_factor
+                x = (t - decay_from) / float(max(1, decay_steps))
+                x = max(0.0, min(1.0, x))
+                factor = (1.0 - x) + x * lr_final_factor
+                return base_lr * factor
+
+            self.lr_schedule = Schedule(_lr_fn)
+
+        self.optimizer = torch.optim.Adam(self.online.parameters(), lr=base_lr, eps=1e-5)
         self.gamma = float(getattr(config, "gamma", 0.99))
         self.criterion = nn.SmoothL1Loss(reduction="none")
         self.grad_clip = float(getattr(config, "grad_clip_norm", 0.3)) if getattr(config, "use_grad_clip", True) else None
@@ -118,10 +151,25 @@ class SnakePerDuelingDDQNAgent:
             recency_power=float(getattr(config, "recency_power", 1.0)),
         )
 
-        # Epsilon schedule
-        self.eps_start = float(getattr(config, "start_greedy", 1.0))
-        self.eps_end = float(getattr(config, "end_greedy", 0.05))
-        self.eps_decay_steps = int(getattr(config, "decay_step_greedy", 150000))
+        # ----- Exploration schedule (epsilon-greedy) -----
+        eps_start = float(getattr(config, "start_greedy", 1.0))
+        eps_end = float(getattr(config, "end_greedy", 0.05))
+        eps_decay_steps = int(getattr(config, "decay_step_greedy", 150000))
+        # 与原实现保持一致：linear(start -> end, duration=eps_decay_steps)
+        self._eps_schedule: Schedule = linear_schedule(
+            start=eps_start,
+            end=eps_end,
+            duration=max(1, eps_decay_steps),
+            t0=0,
+        )
+
+        # ----- Tail-risk shaping (optional) -----
+        # 仅在训练后期对“极差回合”做轻量惩罚，默认配置为 0 不生效。
+        self.short_ep_min_len = int(getattr(config, "short_ep_min_len", 0))
+        self.short_ep_penalty = float(getattr(config, "short_ep_penalty", 0.0))
+        self.short_ep_from_steps = int(getattr(config, "short_ep_from_steps", 0))
+        self.starv_extra_penalty = float(getattr(config, "starvation_extra_penalty", 0.0))
+        self.starv_extra_from_steps = int(getattr(config, "starvation_extra_from_steps", 0))
 
         # Frequencies
         self.training_frequency = int(getattr(config, "training_frequency", 8))
@@ -141,6 +189,23 @@ class SnakePerDuelingDDQNAgent:
             x = torch.as_tensor(obs, device=self.device).unsqueeze(0)
             q = self.online(x)
             return int(q.argmax(dim=1).item())
+
+    def _q_values_batch(self, obs_batch: np.ndarray) -> torch.Tensor:
+        """Compute Q-values for a batch of observations.
+
+        English: Default implementation calls the online network directly and
+        returns (B, A) values; QR-DQN agents override this to apply CVaR/mean.
+        中文：默认实现直接调用 online 网络并返回 (B, 动作数) 的 Q 值；
+        QR-DQN 智能体会重写该方法以在分位数维度上做聚合。
+        """
+        with torch.no_grad():
+            x = torch.as_tensor(obs_batch, device=self.device)
+            q = self.online(x)
+            # Standard DQN: q is already (B, A). If a distributional model is
+            # accidentally used without override, fall back to期望值。
+            if q.dim() == 3:
+                q = q.mean(dim=-1)
+            return q
 
     def train(
         self,
@@ -175,13 +240,52 @@ class SnakePerDuelingDDQNAgent:
 
     # ----- Internal -----
     def _epsilon(self) -> float:
-        t = min(1.0, self.global_step / max(1, self.eps_decay_steps))
-        return (1 - t) * self.eps_start + t * self.eps_end
+        # 通过可配置的 schedule 计算当前探索率
+        return float(self._eps_schedule(self.global_step))
 
     def _current_tau(self) -> float:
         if self.tau_warmup_value is not None and self.global_step < self.tau_warmup_steps:
             return float(self.tau_warmup_value)
         return self.tau
+
+    def _apply_episode_end_shaping(
+        self,
+        base_reward: float,
+        *,
+        ep_len: int,
+        foods_this_ep: int,
+        ep_reward: float,
+        reason: Optional[str],
+    ) -> float:
+        """Lightly penalize obviously bad episodes in late training.
+
+        English: Add small negative bonuses for very short, zero-food episodes
+        and starvation deaths after a warmup phase to tighten the tail.
+        中文：在训练后期，对“步数很少且没吃到食物”的回合以及饿死回合附加轻微惩罚，
+        以压缩奖励分布左尾；默认配置为 0 时完全不生效。
+        """
+        r = float(base_reward)
+        gs = int(self.global_step)
+
+        # 1) Very short episodes with zero food (clear failures).
+        if (
+            self.short_ep_min_len > 0
+            and self.short_ep_penalty != 0.0
+            and gs >= self.short_ep_from_steps
+        ):
+            if ep_len < self.short_ep_min_len and foods_this_ep <= 0:
+                r += self.short_ep_penalty
+
+        # 2) Starvation deaths: discourage long wandering with no food.
+        if (
+            self.starv_extra_penalty != 0.0
+            and gs >= self.starv_extra_from_steps
+            and isinstance(reason, str)
+            and reason == "starvation"
+        ):
+            r += self.starv_extra_penalty
+
+        return r
 
     def _soft_update(self) -> None:
         tau = self._current_tau()
@@ -236,12 +340,20 @@ class SnakePerDuelingDDQNAgent:
             if self.grad_clip is not None:
                 self.scaler.unscale_(self.optimizer)
                 torch.nn.utils.clip_grad_norm_(self.online.parameters(), self.grad_clip)
+            # Update learning rate from schedule before stepping
+            lr = float(self.lr_schedule(self.global_step))
+            for group in self.optimizer.param_groups:
+                group["lr"] = lr
             self.scaler.step(self.optimizer)
             self.scaler.update()
         else:
             loss.backward()
             if self.grad_clip is not None:
                 torch.nn.utils.clip_grad_norm_(self.online.parameters(), self.grad_clip)
+            # Update learning rate from schedule before stepping
+            lr = float(self.lr_schedule(self.global_step))
+            for group in self.optimizer.param_groups:
+                group["lr"] = lr
             self.optimizer.step()
 
         # Update PER priorities
@@ -302,13 +414,41 @@ class SnakePerDuelingDDQNAgent:
             action = self.act(obs)
             next_obs, reward, terminated, truncated, info = self.env.step(action)
             done = bool(terminated or truncated)
-            self.buffer.add(Transition(obs=obs, action=action, reward=float(reward), next_obs=next_obs, done=done))
-
-            obs = next_obs
-            ep_reward += float(reward)
+            # Update episode stats first so shaping sees the full episode length/foods.
             ep_len += 1
             if info.get("ate_food", False):
                 foods_this_ep += 1
+            base_reward = float(reward)
+            ep_reward += base_reward
+
+            # Late-phase shaping on terminal step (optional, controlled by config).
+            shaped_reward = base_reward
+            if done:
+                try:
+                    reason = info.get("reason", None)
+                except Exception:
+                    reason = None
+                shaped_reward = self._apply_episode_end_shaping(
+                    base_reward,
+                    ep_len=ep_len,
+                    foods_this_ep=foods_this_ep,
+                    ep_reward=ep_reward,
+                    reason=reason,
+                )
+                # Keep logged episode return consistent with the actually used reward.
+                ep_reward += float(shaped_reward - base_reward)
+
+            self.buffer.add(
+                Transition(
+                    obs=obs,
+                    action=action,
+                    reward=float(shaped_reward),
+                    next_obs=next_obs,
+                    done=done,
+                )
+            )
+
+            obs = next_obs
 
             # Learn
             if self.global_step >= self.start_training and (self.global_step % self.training_frequency == 0):
@@ -428,11 +568,24 @@ class SnakePerDuelingDDQNAgent:
             return _thunk
 
         env_fns = [make_env(i) for i in range(num_envs)]
+        # Vectorized env backend selection with graceful fallback.
         if backend == "sync":
             venv = SyncVectorEnv(env_fns)
         else:
-            # Avoid /dev/shm issues on some systems by allowing shared_memory toggle
-            venv = AsyncVectorEnv(env_fns, shared_memory=bool(shared_memory))
+            try:
+                # Prefer async when available; may use shared memory for speed.
+                venv = AsyncVectorEnv(env_fns, shared_memory=bool(shared_memory))
+            except (PermissionError, OSError) as e:
+                # English: Some sandboxes (or containers) forbid /dev/shm or other
+                # shared-memory primitives; fall back to SyncVectorEnv instead of
+                # crashing so training can still proceed.
+                # 中文：在不允许 /dev/shm 或共享内存的环境中，异步向量环境可能创建失败；
+                # 这里回退到同步向量环境以保证训练脚本可直接运行。
+                print(
+                    f"[SnakePerDuelingDDQNAgent] AsyncVectorEnv init failed "
+                    f"({type(e).__name__}: {e}); falling back to SyncVectorEnv."
+                )
+                venv = SyncVectorEnv(env_fns)
 
         obs, _infos = venv.reset()
 
@@ -452,10 +605,8 @@ class SnakePerDuelingDDQNAgent:
             random_acts = np.array([self.env.action_space.sample() for _ in range(n)], dtype=np.int64)
             if np.all(rnd < eps):
                 return random_acts
-            with torch.no_grad():
-                x = torch.as_tensor(obs_batch, device=self.device)
-                q = self.online(x)
-                greedy = q.argmax(dim=1).detach().cpu().numpy().astype(np.int64)
+            q = self._q_values_batch(obs_batch)  # (B, A)
+            greedy = q.argmax(dim=1).detach().cpu().numpy().astype(np.int64)
             out = greedy
             if np.any(rnd < eps):
                 out = out.copy()
@@ -467,32 +618,67 @@ class SnakePerDuelingDDQNAgent:
             next_obs, rewards, terms, truncs, infos = venv.step(actions)
             dones = np.logical_or(terms, truncs)
 
-            # Add transitions for each env
+            # Add transitions for each env（在添加前先更新回合统计与尾部惩罚）
             for i in range(num_envs):
+                base_reward = float(rewards[i])
+                # Update per-env trackers so shaping sees full episode stats.
+                ep_lengths[i] += 1
+                ep_rewards[i] += base_reward
+
+                # Update foods counter if we have per-env ate_food flags.
+                # 这里沿用下方 ate_vec 的解析逻辑，确保向量化/字典形式都兼容。
+                ate_flag = False
+                try:
+                    if isinstance(infos, dict) and "ate_food" in infos:
+                        ate_vals = infos["ate_food"]
+                        try:
+                            ate_flag = bool(ate_vals[i])
+                        except Exception:
+                            ate_flag = False
+                except Exception:
+                    ate_flag = False
+                if ate_flag:
+                    ep_foods[i] += 1
+
+                shaped_reward = base_reward
+                if bool(dones[i]):
+                    # Best-effort extraction of end reason for starvation handling.
+                    end_reason = None
+                    try:
+                        if isinstance(infos, dict):
+                            if "final_info" in infos and infos["final_info"] is not None:
+                                fi = infos["final_info"][i]
+                                if fi is not None and isinstance(fi, dict):
+                                    end_reason = fi.get("reason", None)
+                            if end_reason is None and "reason" in infos:
+                                rvec = infos["reason"]
+                                try:
+                                    end_reason = rvec[i]
+                                except Exception:
+                                    pass
+                    except Exception:
+                        end_reason = None
+                    shaped_reward = self._apply_episode_end_shaping(
+                        base_reward,
+                        ep_len=int(ep_lengths[i]),
+                        foods_this_ep=int(ep_foods[i]),
+                        ep_reward=float(ep_rewards[i]),
+                        reason=end_reason,
+                    )
+                    ep_rewards[i] += float(shaped_reward - base_reward)
+
                 self.buffer.add(
                     Transition(
                         obs=obs[i],
                         action=int(actions[i]),
-                        reward=float(rewards[i]),
+                        reward=float(shaped_reward),
                         next_obs=next_obs[i],
                         done=bool(dones[i]),
                     )
                 )
 
             # Update per-env trackers
-            ep_rewards += rewards.astype(np.float32)
-            ep_lengths += 1
-            ate_vec = None
-            try:
-                if isinstance(infos, dict) and "ate_food" in infos:
-                    ate_vec = infos["ate_food"]
-            except Exception:
-                ate_vec = None
-            if ate_vec is not None:
-                try:
-                    ep_foods += np.asarray(ate_vec, dtype=np.int32)
-                except Exception:
-                    pass
+            # 注：上面在循环中已逐个更新 ep_rewards/ep_lengths/ep_foods，这里无需重复。
 
             # Perform learning with the same frequency semantics as single-env
             # (simulate per-step checks for each env step just added)
@@ -618,4 +804,271 @@ class SnakePerDuelingDDQNAgent:
             pass
 
 
-__all__ = ["SnakePerDuelingDDQNAgent"]
+class SnakePerQRDQNAgent(SnakePerDuelingDDQNAgent):
+    """PER + Double QR-DQN agent with optional CVaR-based action selection.
+
+    English: Distributional variant using quantile regression, reusing the same
+    training loop structure as SnakePerDuelingDDQNAgent.
+    中文：在原有 PER + Double DQN 框架上引入 QR-DQN 分布式 Q 函数，
+    支持通过 CVaR(条件在险价值) 的方式选择动作以实现风险敏感策略。
+    """
+
+    def __init__(self, config, env, logger=None):
+        super().__init__(config, env, logger)
+
+        # Rebuild online / target networks as QR-DQN variants.
+        c, h, w = env.observation_space.shape
+        n_actions = env.action_space.n
+        self.num_quantiles = int(getattr(self.config, "num_quantiles", 51))
+        if self.num_quantiles <= 0:
+            self.num_quantiles = 51
+
+        self.online = DuelingQRDQN(
+            in_shape=(c, h, w),
+            n_actions=n_actions,
+            num_quantiles=self.num_quantiles,
+            kernels=getattr(self.config, "kernels", (3, 3, 3)),
+            strides=getattr(self.config, "strides", (1, 1, 2)),
+            filters=getattr(self.config, "filters", (8, 16, 32)),
+            fc_hidden=getattr(self.config, "fc_hidden_sizes", (32, 16)),
+            activation=getattr(self.config, "activation", "relu"),
+        ).to(self.device)
+        self.target = DuelingQRDQN(
+            in_shape=(c, h, w),
+            n_actions=n_actions,
+            num_quantiles=self.num_quantiles,
+            kernels=getattr(self.config, "kernels", (3, 3, 3)),
+            strides=getattr(self.config, "strides", (1, 1, 2)),
+            filters=getattr(self.config, "filters", (8, 16, 32)),
+            fc_hidden=getattr(self.config, "fc_hidden_sizes", (32, 16)),
+            activation=getattr(self.config, "activation", "relu"),
+        ).to(self.device)
+        self.target.load_state_dict(self.online.state_dict())
+        self.target.eval()
+
+        # Quantile locations τ_i in (0,1) for QR loss; fixed uniform grid.
+        # Note: defined on the same device as the model; we detach to avoid grads.
+        taus = torch.linspace(
+            0.0 + 0.5 / self.num_quantiles,
+            1.0 - 0.5 / self.num_quantiles,
+            self.num_quantiles,
+            device=self.device,
+        )
+        self.register_buffer = getattr(self, "register_buffer", None)
+        if self.register_buffer is not None and isinstance(self, nn.Module):
+            # When used as nn.Module via aggregation, keep taus as buffer.
+            self.register_buffer("taus", taus)
+        else:
+            # Fallback: ordinary attribute (sufficient for pure-Python agent usage).
+            self.taus = taus
+
+        # CVaR risk level for action selection in act():
+        # alpha=1.0 -> risk-neutral (mean Q); smaller alpha -> more risk-averse.
+        self.cvar_alpha = float(getattr(self.config, "cvar_alpha", 1.0))
+        self.cvar_alpha = float(np.clip(self.cvar_alpha, 1e-3, 1.0))
+
+        # Optimizer must be rebuilt to point to new QR-DQN parameters.
+        base_lr = float(getattr(self.config, "learning_rate", 2e-4))
+        self.optimizer = torch.optim.Adam(self.online.parameters(), lr=base_lr, eps=1e-5)
+
+    # ----- Helpers -----
+    def _get_taus(self) -> torch.Tensor:
+        # Ensure taus is always on the correct device.
+        taus = getattr(self, "taus", None)
+        if taus is None:
+            taus = torch.linspace(
+                0.0 + 0.5 / self.num_quantiles,
+                1.0 - 0.5 / self.num_quantiles,
+                self.num_quantiles,
+                device=self.device,
+            )
+            self.taus = taus
+        return taus.to(self.device)
+
+    def _cvar_from_dist(self, dist: torch.Tensor, alpha: float) -> torch.Tensor:
+        """Aggregate quantile distribution into a CVaR-like scalar Q value.
+
+        English: dist has shape (B, A, N); taus is (N,). We average quantiles
+        with τ <= alpha, approximating CVaR of the lower tail.
+        中文：对 (B, A, N) 的分位数输出，在 τ<=alpha 的部分做平均，
+        近似计算左尾的条件期望，作为风险厌恶的 Q 值。
+        """
+        if alpha >= 1.0:
+            # Risk-neutral: simple expectation over all quantiles.
+            return dist.mean(dim=-1)
+        taus = self._get_taus()  # (N,)
+        mask = (taus <= alpha).float()
+        if mask.sum() <= 0:
+            # Degenerate case: fallback to mean
+            return dist.mean(dim=-1)
+        mask = mask / mask.sum()
+        # (B, A, N) * (N,) -> (B, A)
+        return (dist * mask.view(1, 1, -1)).sum(dim=-1)
+
+    # ----- Public API overrides -----
+    def act(self, obs: np.ndarray) -> int:
+        eps = self._epsilon()
+        if np.random.rand() < eps:
+            return int(self.env.action_space.sample())
+        with torch.no_grad():
+            x = torch.as_tensor(obs, device=self.device).unsqueeze(0)
+            dist = self.online(x)  # (1, A, N)
+            q = self._cvar_from_dist(dist, self.cvar_alpha)
+            return int(q.argmax(dim=1).item())
+
+    def _q_values_batch(self, obs_batch: np.ndarray) -> torch.Tensor:
+        """Batch Q-values for vector env epsilon-greedy (QR-DQN, CVaR policy)."""
+        with torch.no_grad():
+            x = torch.as_tensor(obs_batch, device=self.device)
+            dist = self.online(x)  # (B, A, N)
+            q = self._cvar_from_dist(dist, self.cvar_alpha)  # (B, A)
+            return q
+
+    def _learn_step(self) -> None:
+        """QR-DQN learning step with PER and double targets.
+
+        English: Uses quantile Huber loss between target and current
+        distributions; PER importance weights are applied on per-sample loss.
+        中文：使用分位数 Huber 损失对当前分布与目标分布进行回归，
+        再与 PER 的重要性权重结合更新参数。
+        """
+        batch = self.buffer.sample(self.batch_size)
+        # Use non_blocking transfer when CUDA is enabled; safe fallback on CPU
+        obs = torch.from_numpy(batch["obs"]).to(self.device, non_blocking=True)
+        actions = torch.from_numpy(batch["actions"]).to(self.device, non_blocking=True)
+        next_obs = torch.from_numpy(batch["obs_next"]).to(self.device, non_blocking=True)
+        rewards = torch.from_numpy(batch["rewards"]).to(self.device, non_blocking=True)
+        dones = torch.from_numpy(batch["terminals"]).to(self.device, non_blocking=True).float()
+        weights = torch.from_numpy(batch["weights"]).to(self.device, non_blocking=True)
+        indices = batch["indices"]
+
+        taus = self._get_taus()  # (N,)
+        N = self.num_quantiles
+
+        def _compute_loss():
+            # dist: (B, A, N)
+            dist = self.online(obs)
+            # Select quantiles for taken actions: (B, N)
+            dist_sa = dist.gather(
+                1, actions.view(-1, 1, 1).expand(-1, 1, N)
+            ).squeeze(1)
+
+            with torch.no_grad():
+                # Double DQN: online net for argmax, target net for evaluation.
+                next_dist_online = self.online(next_obs)  # (B, A, N)
+                next_q_mean = next_dist_online.mean(dim=-1)  # (B, A)
+                next_actions = next_q_mean.argmax(dim=1, keepdim=True)  # (B, 1)
+
+                next_dist_target = self.target(next_obs)  # (B, A, N)
+                next_dist_sa = next_dist_target.gather(
+                    1, next_actions.view(-1, 1, 1).expand(-1, 1, N)
+                ).squeeze(1)  # (B, N)
+
+                target_dist = rewards.unsqueeze(-1) + (1.0 - dones).unsqueeze(-1) * self.gamma * next_dist_sa
+
+            # Pairwise TD errors delta_{ij} = T Z_j - Z_i
+            # dist_sa: (B, N), target_dist: (B, N)
+            td_errors = target_dist.unsqueeze(1) - dist_sa.unsqueeze(2)  # (B, N, N)
+
+            # Smooth L1 (Huber) loss per (i,j) pair without relying on implicit
+            # broadcasting to avoid PyTorch size mismatch warnings.
+            abs_delta = td_errors.abs()
+            # Default SmoothL1Loss with beta=1.0:
+            # 0.5 * x^2  if |x| < 1
+            # |x| - 0.5  otherwise
+            huber = torch.where(
+                abs_delta < 1.0,
+                0.5 * td_errors * td_errors,
+                abs_delta - 0.5,
+            )  # (B, N, N)
+
+            # Quantile regression weights |τ_i - 1_{delta<0}|
+            tau = taus.view(1, N, 1)
+            indicator = (td_errors.detach() < 0.0).float()
+            quantile_weight = torch.abs(tau - indicator)
+
+            loss_per_element = quantile_weight * huber  # (B, N, N)
+            # Average over target quantiles, sum over current quantiles -> (B,)
+            loss_per_sample = loss_per_element.mean(dim=2).sum(dim=1)
+            # Apply PER importance sampling weights
+            loss = (loss_per_sample * weights).mean()
+
+            # For PER priorities / logging, compute expectation TD errors.
+            current_q = dist_sa.mean(dim=1)  # (B,)
+            target_q = target_dist.mean(dim=1)  # (B,)
+            td_expectation = target_q - current_q
+            return loss, td_expectation, current_q, target_q
+
+        # Forward + loss (AMP optional)
+        if self.use_amp:
+            with self._autocast_cm():
+                loss, td, current_q, target_q = _compute_loss()
+        else:
+            loss, td, current_q, target_q = _compute_loss()
+
+        # Optim step
+        self.optimizer.zero_grad(set_to_none=True)
+        if self.use_amp:
+            self.scaler.scale(loss).backward()
+            if self.grad_clip is not None:
+                self.scaler.unscale_(self.optimizer)
+                torch.nn.utils.clip_grad_norm_(self.online.parameters(), self.grad_clip)
+            # Update learning rate from schedule before stepping
+            lr = float(self.lr_schedule(self.global_step))
+            for group in self.optimizer.param_groups:
+                group["lr"] = lr
+            self.scaler.step(self.optimizer)
+            self.scaler.update()
+        else:
+            loss.backward()
+            if self.grad_clip is not None:
+                torch.nn.utils.clip_grad_norm_(self.online.parameters(), self.grad_clip)
+            # Update learning rate from schedule before stepping
+            lr = float(self.lr_schedule(self.global_step))
+            for group in self.optimizer.param_groups:
+                group["lr"] = lr
+            self.optimizer.step()
+
+        # Update PER priorities using expectation TD error.
+        td_np = td.detach().abs().float().cpu().numpy()
+        self.buffer.update_priorities(indices, td_np)
+
+        # Target update
+        if self.soft:
+            self._soft_update()
+        else:
+            self._hard_update_if_due()
+
+        # Logging
+        self._updates += 1
+        try:
+            self._last_td_loss = float(loss.item())
+        except Exception:
+            self._last_td_loss = float("nan")
+        if self.logger is not None:
+            try:
+                lr = float(self.optimizer.param_groups[0].get("lr", 0.0))
+                self.logger.add_scalar("loss/td_loss", float(loss.item()), self._updates)
+                self.logger.add_scalars(
+                    "q/means",
+                    {
+                        "predict": float(current_q.detach().mean().item()),
+                        "target": float(target_q.detach().mean().item()),
+                    },
+                    self._updates,
+                )
+                self.logger.add_scalars(
+                    "td/abs_stats",
+                    {
+                        "mean": float(td.abs().mean().item()),
+                        "std": float(td.abs().std(unbiased=False).item()),
+                    },
+                    self._updates,
+                )
+                self.logger.add_scalar("optim/lr", lr, self._updates)
+                self.logger.add_scalar("charts/epsilon", self._epsilon(), self.global_step)
+            except Exception:
+                pass
+
+
+__all__ = ["SnakePerDuelingDDQNAgent", "SnakePerQRDQNAgent"]
