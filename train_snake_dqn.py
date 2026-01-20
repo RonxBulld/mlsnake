@@ -8,7 +8,8 @@ import numpy as np
 import torch
 
 from xuancesnakeenv import XuanceSnakeEnv
-from snake_agents import SnakePerDuelingDDQNAgent
+from snake_agents import SnakePerDuelingDDQNAgent, SnakePerQRDQNAgent
+from snake_visualizer import SnakeTrainingVisualizer, SnakeTUIViewer
 from logger import build_logger
 
 
@@ -131,13 +132,29 @@ def train():
     if getattr(logger, 'log_dir', None):
         print(f"TensorBoard 日志目录: {logger.log_dir}")
 
-    agent = SnakePerDuelingDDQNAgent(config=cfg_dict, env=env, logger=logger)
-    print("SnakePerDuelingDDQN 智能体创建成功！")
+    algo = str(getattr(configs, "algo", cfg_dict.get("algo", "dqn"))).lower()
+    if algo == "qrdqn":
+        agent = SnakePerQRDQNAgent(config=cfg_dict, env=env, logger=logger)
+        print("SnakePerQRDQN (QR-DQN+CVaR) 智能体创建成功！")
+    else:
+        agent = SnakePerDuelingDDQNAgent(config=cfg_dict, env=env, logger=logger)
+        print("SnakePerDuelingDDQN 智能体创建成功！")
     try:
         num_envs = int(getattr(configs, 'num_envs', 1))
     except Exception:
         num_envs = 1
     print(f"计算设备: {str(agent.device)} | AMP: {bool(getattr(agent,'use_amp', False))} | 并行环境数: {num_envs}")
+
+    visualizer = SnakeTrainingVisualizer(configs, logger=logger)
+
+    # Terminal UI viewer（仅在单环境训练时启用）
+    tui_viewer: SnakeTUIViewer | None
+    if num_envs <= 1:
+        tui_viewer = SnakeTUIViewer(configs)
+        if tui_viewer.enabled:
+            print("已启用终端 TUI 观测器：训练过程中将在终端绘制棋盘 + 多通道张量。")
+    else:
+        tui_viewer = None
 
     print("开始训练...")
     if cfg_path != "snake_env_config.yaml":
@@ -155,7 +172,8 @@ def train():
         return f"{h:02d}:{m:02d}:{s:02d}"
 
     # ---- Episode window aggregation for console output ----
-    # 每 100 局输出一次统计信息（可通过 configs.episode_log_interval 自定义）
+    # 每 100 局输出一次统计信息（可通过 configs.episode_log_interval 自定义），
+    # 并附带已用时间 / 预计剩余时间，便于在长时间训练时评估进度。
     episode_log_interval = int(getattr(configs, 'episode_log_interval', 100))
     window_count = 0
     window_start_ep = 1
@@ -174,7 +192,7 @@ def train():
         'unknown': 0,
     }
 
-    def _print_window_summary():
+    def _print_window_summary(elapsed_sec: float | None = None, eta_sec: float | None = None):
         # 打印当前窗口统计并重置窗口（内部工具函数）
         nonlocal window_count, window_start_ep, window_end_ep
         nonlocal window_sum_foods, window_sum_steps, window_max_foods, window_max_steps
@@ -182,6 +200,13 @@ def train():
             return
         avg_foods = window_sum_foods / float(max(1, window_count))
         avg_steps = window_sum_steps / float(max(1, window_count))
+
+        # 时间信息（如果回调中提供了 elapsed_sec / eta_sec，则一并展示）
+        time_suffix = ""
+        if elapsed_sec is not None or eta_sec is not None:
+            elapsed_str = _fmt_time(elapsed_sec or 0.0)
+            eta_str = _fmt_time(eta_sec or 0.0)
+            time_suffix = f" | 已用时间: {elapsed_str} | 预计剩余: {eta_str}"
         # 停止原因中文标签映射
         reason_labels = {
             'hit_wall': '撞墙',
@@ -205,6 +230,7 @@ def train():
             f"区间内单局最高步数: {window_max_steps} | "
             f"历史最高单局吃到食物: {all_time_max_foods} | "
             f"停止原因统计: {reasons_text}"
+            f"{time_suffix}"
         )
         # 将区间停止原因计数写入 TensorBoard（x 轴使用区间结束的 episode 序号）
         try:
@@ -232,6 +258,15 @@ def train():
             window_reason_counts[k] = 0
 
     def _on_progress(stats: dict):
+        event = stats.get('event')
+
+        # TUI 观测器（独立于 console_progress 开关）
+        if tui_viewer is not None and getattr(tui_viewer, 'enabled', False):
+            try:
+                tui_viewer.maybe_render(env, stats)
+            except Exception:
+                pass
+
         if not use_console_progress:
             return
         step = stats.get('global_step', 0)
@@ -240,8 +275,8 @@ def train():
         eps = stats.get('epsilon', float('nan'))
         sps = stats.get('sps', float('nan'))
         loss = stats.get('last_td_loss', float('nan'))
+        elapsed = _fmt_time(stats.get('elapsed_sec', 0.0) or 0.0)
         eta = _fmt_time(stats.get('eta_sec', 0.0) or 0.0)
-        event = stats.get('event')
         if event == 'episode_end':
             # 聚合窗口统计，只在达到间隔时输出一次
             nonlocal window_count, window_start_ep, window_end_ep
@@ -275,11 +310,17 @@ def train():
             window_reason_counts[key] += 1
 
             if window_count >= max(1, episode_log_interval):
-                _print_window_summary()
+                _print_window_summary(
+                    elapsed_sec=stats.get('elapsed_sec', None),
+                    eta_sec=stats.get('eta_sec', None),
+                )
+
+            visualizer.maybe_visualize(agent, stats)
         else:
             line = (
                 f"{pct:6.2f}% | step {step}/{tot} | eps {eps:.3f} | "
-                f"upd {stats.get('updates', 0)} | loss {loss:.4f} | sps {sps:.0f} | eta {eta}"
+                f"upd {stats.get('updates', 0)} | loss {loss:.4f} | "
+                f"sps {sps:.0f} | elapsed {elapsed} | eta {eta}"
             )
             # 实时步进显示（单行回车覆盖）
             print(line, end="\r", flush=True)
@@ -320,6 +361,8 @@ def train():
     else:
         print("并行环境训练完成：为避免竞争写入，已跳过自动曲线绘制。可运行 'python analyze_training_results.py logs/snake_dqn' 生成汇总图表。")
     
+    visualizer.close()
+
     print("训练完成！")
     try:
         logger.flush(); logger.close()
