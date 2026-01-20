@@ -670,20 +670,27 @@ def state_to_grid(width: int, height: int, snake_body: List[Union[Point, Tuple[i
     """
     将游戏状态转换为4通道张量表示
 
+    English: Encode the board into a 4-channel grid.
+    中文：将棋盘编码为4通道网格。
+
     Args:
         width: 游戏区域宽度
         height: 游戏区域高度
-        snake_body: 蛇身坐标列表，可以是Point对象或(x,y)元组
+        snake_body: 蛇身坐标列表，可以是Point对象或(x,y)元组；snake_body[0]为蛇头。
         snake_head: 蛇头坐标，可以是Point对象或(x,y)元组
         food: 食物坐标，可以是Point对象或(x,y)元组，或None
 
     Returns:
         4通道numpy数组，形状为(4, height, width)，每个通道表示不同实体类型:
         - 通道0: 空地 (值为1表示空地，0表示非空地)
-        - 通道1: 蛇身 (值为1表示蛇身，0表示非蛇身)
+        - 通道1: 蛇身（不含蛇头），使用 [0,1] 内的有序编码：
+          越靠近蛇头的身体段值越接近1，越靠近尾巴的值越接近0。
         - 通道2: 蛇头 (值为1表示蛇头，0表示非蛇头)
         - 通道3: 食物 (值为1表示食物，0表示非食物)
-        注意：墙体被编码为空地（不单独占用通道）
+
+        注意：
+        - 墙体不会单独占用通道，而是通过空地通道为0来体现。
+        - 返回dtype为float32，范围在[0,1]，便于后续乘以255再转为uint8。
 
     Raises:
         ValueError: 当width或height无效时抛出
@@ -696,7 +703,8 @@ def state_to_grid(width: int, height: int, snake_body: List[Union[Point, Tuple[i
         raise ValueError(f"无效的height: {height}，必须是正整数")
 
     # 创建4个通道的网格，初始化为0
-    grid = np.zeros((4, height, width), dtype=np.int32)
+    # 使用float32以支持 [0,1] 内的有序编码；后续会乘以255并转换为uint8。
+    grid = np.zeros((4, height, width), dtype=np.float32)
 
     # 只有当没有显式传入墙壁时，才自动绘制外圈墙（保持向后兼容性）
     # 1x1网格除外，因为没有边界墙的概念
@@ -715,20 +723,7 @@ def state_to_grid(width: int, height: int, snake_body: List[Union[Point, Tuple[i
 
     # 辅助函数：将Point或tuple转换为坐标元组（保持向后兼容）
     def to_coords(pos):
-        """将位置对象转换为坐标元组格式
-
-        支持Point对象和(x,y)元组两种输入格式，统一转换为(x,y)元组输出。
-        用于保持向后兼容性，同时支持新的Point对象接口。
-
-        Args:
-            pos: 位置对象，可以是Point对象或(x,y)元组
-
-        Returns:
-            (x, y)坐标元组
-
-        Raises:
-            TypeError: 当输入不是Point对象或有效元组时抛出
-        """
+        """将位置对象转换为坐标元组格式"""
         if isinstance(pos, Point):
             return (pos.x, pos.y)
         elif isinstance(pos, tuple) and len(pos) == 2:
@@ -736,33 +731,50 @@ def state_to_grid(width: int, height: int, snake_body: List[Union[Point, Tuple[i
         else:
             raise TypeError(f"位置必须是Point对象或(x,y)元组，得到{type(pos)}")
 
-    # 设置蛇身
+    # --------- 有序蛇身编码（通道1）---------
+    # 思路：按照 snake_body 从头到尾的顺序，对除蛇头外的每一节身体
+    # 赋予单调递减的 [0,1] 浮点值：
+    #   val_j = 1 - (j + 1) / (L + 1),  j=0..K-1,  L=len(snake_body), K=L-1
+    # 在10x10棋盘上 L<=64，步长约为 1/(L+1) >= 1/65，远大于 1/255，
+    # 乘以255并量化到uint8后仍能保持严格有序，避免精度丢失。
+    body_coords: List[Tuple[int, int]] = []
     if snake_body:
-        for body_part in snake_body:
-            x, y = to_coords(body_part)
-            # 蛇身只绘制在可玩区域（避免覆盖墙）
-            if 0 < x < width - 1 and 0 < y < height - 1:
-                grid[1, y, x] = 1  # 蛇身通道
+        for bp in snake_body:
+            body_coords.append(to_coords(bp))
 
-    # 设置蛇头（会覆盖蛇身位置）
+    L = len(body_coords)
+    if L > 1:
+        # K = L-1 个“非头部”的身体段，从紧邻头的一节开始递减
+        for idx, (x, y) in enumerate(body_coords[1:], start=1):
+            # idx=1 对应紧邻头的蛇身，j=0
+            j = idx - 1
+            # 0 < val < 1，越靠近头越大，靠近尾巴越小
+            val = 1.0 - float(j + 1) / float(L + 1)
+            # 仅在可玩区域内绘制身体，避免覆盖外圈墙
+            if 0 < x < width - 1 and 0 < y < height - 1:
+                grid[1, y, x] = val
+
+    # --------- 蛇头（通道2）---------
     if snake_head is not None:
         x, y = to_coords(snake_head)
-        # 蛇头只允许在可玩区域
-        # 蛇头在可玩区域或1x1网格
+        # 蛇头只允许在可玩区域，或1x1网格
         if (0 < x < width - 1 and 0 < y < height - 1) or (width == 1 and height == 1):
-            grid[1, y, x] = 0  # 清除蛇身标记
-            grid[2, y, x] = 1  # 蛇头通道
+            # 确保蛇头位置在身体通道中为0，仅在头通道中为1
+            grid[1, y, x] = 0.0
+            grid[2, y, x] = 1.0
 
-    # 设置食物（不会覆盖蛇头位置）
+    # --------- 食物（通道3）---------
     if food is not None:
         x, y = to_coords(food)
         # 食物在可玩区域或1x1网格
         if (0 < x < width - 1 and 0 < y < height - 1) or (width == 1 and height == 1):
             # 在1x1网格中，食物优先于蛇头
-            if (width == 1 and height == 1) or not (snake_head is not None and (x, y) == to_coords(snake_head)):
-                grid[3, y, x] = 1  # 食物通道
+            if (width == 1 and height == 1) or not (
+                snake_head is not None and (x, y) == to_coords(snake_head)
+            ):
+                grid[3, y, x] = 1.0  # 食物通道
 
-    # 设置墙体（覆盖蛇身/食物的优先级更高）
+    # --------- 墙体：通过空地通道为0体现 ---------
     if walls_list:
         for wall in walls_list:
             x, y = to_coords(wall)
@@ -773,10 +785,10 @@ def state_to_grid(width: int, height: int, snake_body: List[Union[Point, Tuple[i
     for y in range(height):
         for x in range(width):
             if (x, y) not in walls_coords:
-                # 检查是否被其他实体占据
-                occupied = grid[1, y, x] or grid[2, y, x] or grid[3, y, x]
+                # 检查是否被其他实体占据（身体/头/食物任一非零即视为占用）
+                occupied = bool(grid[1, y, x]) or bool(grid[2, y, x]) or bool(grid[3, y, x])
                 if not occupied:
-                    grid[0, y, x] = 1  # 空地通道
+                    grid[0, y, x] = 1.0  # 空地通道
 
     return grid
 
