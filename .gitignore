@@ -81,6 +81,8 @@ evaluation_plots.png
 food_curve.png
 snake_rewards_final.png
 training_metrics_plots.png
+training_analysis_report.md
+training_stats.json
 
 # Video files (gameplay recordings)
 *.mp4
