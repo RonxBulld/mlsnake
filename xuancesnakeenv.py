@@ -14,6 +14,7 @@ from snake_core import (
     get_new_direction,
 )
 from frame_stacking import MultiChannelFrameStacker
+from schedules import Schedule, constant_schedule
 
 
 class XuanceSnakeEnv(gym.Env):
@@ -81,18 +82,56 @@ class XuanceSnakeEnv(gym.Env):
         # 帧堆叠器：使用 MultiChannelFrameStacker（4通道）
         self.frame_stacker = MultiChannelFrameStacker(
             stack_size=self.frame_stack,
-            channels=4
+            channels=4,
         )
+
+        # 退火调度：为塑形与速度加成构造随 global_steps 变化的系数函数
+        if self.shape_anneal_duration <= 0:
+            self._shape_factor_schedule: Schedule = constant_schedule(1.0)
+        else:
+            def _shape_fn(t: int) -> float:
+                t = int(t)
+                if t <= self.shape_anneal_from:
+                    return 1.0
+                if t >= self.shape_anneal_from + self.shape_anneal_duration:
+                    return 0.0
+                return 1.0 - (t - self.shape_anneal_from) / float(self.shape_anneal_duration)
+
+            self._shape_factor_schedule = Schedule(_shape_fn)
+
+        if self.speed_anneal_duration <= 0:
+            self._speed_factor_schedule: Schedule = constant_schedule(1.0)
+        else:
+            def _speed_fn(t: int) -> float:
+                t = int(t)
+                if t <= self.speed_anneal_from:
+                    return 1.0
+                if t >= self.speed_anneal_from + self.speed_anneal_duration:
+                    return 0.0
+                return 1.0 - (t - self.speed_anneal_from) / float(self.speed_anneal_duration)
+
+            self._speed_factor_schedule = Schedule(_speed_fn)
+
         # 渲染配置：支持 'human'(pygame 窗口) 与 'rgb_array'(返回帧)
         self.render_enabled = bool(getattr(env_config, "render", False))
         self.render_mode = str(getattr(env_config, "render_mode", "human"))
         self.render_fps = int(getattr(env_config, "fps", 30))
         self._render_cell = int(getattr(env_config, "render_cell", 32))
+
+        # 可选：在 human 渲染窗口右侧绘制多通道张量面板
+        # - render_tensor_panel: 是否启用右侧 CHW 通道热力图
+        # - render_tensor_show_values: 是否在每个格子叠加 0/1 数值文本
+        self.render_tensor_panel = bool(getattr(env_config, "render_tensor_panel", False))
+        self.render_tensor_show_values = bool(
+            getattr(env_config, "render_tensor_show_values", True)
+        )
+
         # pygame 句柄
         self._pg = None
         self._pg_screen = None
         self._pg_clock = None
         self._pg_inited = False
+        self._pg_font = None
         # 最近一帧缓存
         self._last_rgb = None  # 缓存最后一帧RGB（用于rgb_array返回）
 
@@ -199,21 +238,15 @@ class XuanceSnakeEnv(gym.Env):
         r_step = 0.0
         r_death = 0.0
 
+        # 退火系数（统一由 schedule 给出，便于保持一致性与日志分析）
+        shape_factor = float(self._shape_factor_schedule(self.global_steps))
+        speed_factor = float(self._speed_factor_schedule(self.global_steps))
+
         # 1) 吃食物奖励：基础 + 次线性长度项 + 速度加成
         if ate_food:
             len_bonus = self.len_bonus_coef * float(np.sqrt(max(self.score, 1)))
             r_food = self.base_food_reward + len_bonus
             if self.speed_bonus_T > 0:
-                # 线性退火速度加成权重
-                if self.speed_anneal_duration > 0:
-                    if self.global_steps <= self.speed_anneal_from:
-                        speed_factor = 1.0
-                    elif self.global_steps >= self.speed_anneal_from + self.speed_anneal_duration:
-                        speed_factor = 0.0
-                    else:
-                        speed_factor = 1.0 - (self.global_steps - self.speed_anneal_from) / float(self.speed_anneal_duration)
-                else:
-                    speed_factor = 1.0
                 speed_term = 1.0 - float(prev_last_food_steps) / float(self.speed_bonus_T)
                 r_speed = (self.speed_bonus_c * speed_factor) * max(0.0, speed_term)
                 reward += (r_food + r_speed)
@@ -229,16 +262,6 @@ class XuanceSnakeEnv(gym.Env):
                 next_dist = abs(new_state.head.x - new_state.food.x) + abs(new_state.head.y - new_state.food.y)
                 phi_s = -float(curr_dist)
                 phi_sp = -float(next_dist)
-                # 线性退火 distance_coef
-                if self.shape_anneal_duration > 0:
-                    if self.global_steps <= self.shape_anneal_from:
-                        shape_factor = 1.0
-                    elif self.global_steps >= self.shape_anneal_from + self.shape_anneal_duration:
-                        shape_factor = 0.0
-                    else:
-                        shape_factor = 1.0 - (self.global_steps - self.shape_anneal_from) / float(self.shape_anneal_duration)
-                else:
-                    shape_factor = 1.0
                 r_shape = (self.distance_coef * shape_factor) * (self.shape_gamma * phi_sp - phi_s)
                 reward += r_shape
                 self._prev_distance = next_dist
@@ -289,26 +312,7 @@ class XuanceSnakeEnv(gym.Env):
                 self.render()
         except Exception:
             pass
-        
-        # 退火系数（便于日志分析）
-        if self.shape_anneal_duration > 0:
-            if self.global_steps <= self.shape_anneal_from:
-                shape_factor = 1.0
-            elif self.global_steps >= self.shape_anneal_from + self.shape_anneal_duration:
-                shape_factor = 0.0
-            else:
-                shape_factor = 1.0 - (self.global_steps - self.shape_anneal_from) / float(self.shape_anneal_duration)
-        else:
-            shape_factor = 1.0
-        if self.speed_anneal_duration > 0:
-            if self.global_steps <= self.speed_anneal_from:
-                speed_factor = 1.0
-            elif self.global_steps >= self.speed_anneal_from + self.speed_anneal_duration:
-                speed_factor = 0.0
-            else:
-                speed_factor = 1.0 - (self.global_steps - self.speed_anneal_from) / float(self.speed_anneal_duration)
-        else:
-            speed_factor = 1.0
+
 
         info = {
             "current_step": self._current_step,
@@ -368,8 +372,12 @@ class XuanceSnakeEnv(gym.Env):
             self._last_rgb = rgb
             return rgb
 
-    def _get_single_frame(self):
-        """获取单帧观测（C=4, H, W），uint8 0..255（CHW）"""
+    def get_single_frame(self):
+        """获取单帧观测（C=4, H, W），uint8 0..255（CHW）。
+
+        English: Return the latest 4-channel grid frame in CHW format.
+        中文：返回当前状态对应的 4 通道 CHW 单帧观测（供可视化/TUI 使用）。
+        """
         grid = state_to_grid(
             self.width,
             self.height,
@@ -386,6 +394,10 @@ class XuanceSnakeEnv(gym.Env):
         # 直接返回 CHW（4, H, W），并放大到 0..255
         frame_chw = (grid * 255).astype(np.uint8)
         return frame_chw
+
+    # 为保持向后兼容保留旧名称；内部与 get_single_frame 等价。
+    def _get_single_frame(self):
+        return self.get_single_frame()
 
     # ---------- 渲染辅助 ----------
     def _build_title(self) -> str:
@@ -513,10 +525,22 @@ class XuanceSnakeEnv(gym.Env):
             self._pg = pg
             pg.init()
             cell = max(8, int(self._render_cell))
-            size = (self.width * cell, self.height * cell)
+            board_w = self.width * cell
+            board_h = self.height * cell
+            if self.render_tensor_panel:
+                # 右侧张量面板宽度与棋盘大致相当，便于并排观察
+                panel_w = board_w
+                size = (board_w + panel_w, board_h)
+            else:
+                size = (board_w, board_h)
             self._pg_screen = pg.display.set_mode(size)
             pg.display.set_caption("Snake")
             self._pg_clock = pg.time.Clock()
+            try:
+                # 使用默认字体，字号随cell调整；失败时静默降级
+                self._pg_font = pg.font.Font(None, max(12, cell // 2))
+            except Exception:
+                self._pg_font = None
             self._pg_inited = True
             return True
         except Exception:
@@ -601,6 +625,14 @@ class XuanceSnakeEnv(gym.Env):
                 pg.draw.rect(screen, WHITE, pg.Rect(cx - d, cy - d, 2 * d, 2 * d))
                 pg.draw.rect(screen, BLACK, pg.Rect(cx - d // 2, cy - d // 2, max(1, d), max(1, d)))
 
+        # 右侧：多通道张量面板（基于单帧 state_to_grid 输出）
+        if self.render_tensor_panel:
+            try:
+                self._render_tensor_panel(screen, pg, cell)
+            except Exception:
+                # 调试面板失败时不影响主渲染
+                pass
+
         try:
             pg.display.set_caption(self._build_title())
         except Exception:
@@ -613,6 +645,124 @@ class XuanceSnakeEnv(gym.Env):
             pass
 
         return None
+
+    def _render_tensor_panel(self, screen, pg, cell: int) -> None:
+        """在棋盘右侧绘制最新一帧的 4 通道张量面板。
+
+        English: Draw a compact 2x2 grid of the latest 4-channel
+        state tensor (empty/body/head/food) next to the board.
+        中文：在棋盘右侧以 2x2 子图形式展示最新一帧的
+        空地/蛇身/蛇头/食物通道，便于对照观察。"""
+
+        # 获取 (4, H, W) 的单帧 CHW 网格（数值为 0 或 255）
+        grid_chw = self._get_single_frame()
+        if grid_chw is None or grid_chw.shape[0] < 4:
+            return
+
+        H, W = self.height, self.width
+        board_w = self.width * cell
+        board_h = self.height * cell
+        screen_w, _screen_h = screen.get_size()
+
+        margin = max(4, cell // 4)
+        panel_x0 = board_w + margin
+        panel_y0 = margin
+        panel_w = max(10, screen_w - panel_x0 - margin)
+        panel_h = max(10, board_h - 2 * margin)
+
+        # 每个子面板的宽高（2x2）
+        sub_w = max(10, (panel_w - margin) // 2)
+        sub_h = max(10, (panel_h - margin) // 2)
+
+        # 单个格子的像素大小：尽量利用空间，同时保证整数
+        cell_px = max(2, min(sub_w // W, sub_h // H))
+
+        # 颜色方案：每个通道使用不同高亮色
+        channel_colors = [
+            (130, 130, 150),  # ch0 空地
+            (40, 200, 90),    # ch1 蛇身
+            (240, 220, 80),   # ch2 蛇头
+            (230, 80, 90),    # ch3 食物
+        ]
+        bg_panel = (25, 25, 30)
+        bg_cell = (10, 10, 10)
+        border_color = (90, 90, 100)
+
+        labels = [
+            "ch0 empty",
+            "ch1 body",
+            "ch2 head",
+            "ch3 food",
+        ]
+
+        for idx in range(4):
+            ch = grid_chw[idx]
+            row, col = divmod(idx, 2)
+
+            sub_x0 = panel_x0 + col * (sub_w + margin)
+            sub_y0 = panel_y0 + row * (sub_h + margin)
+
+            # 子面板背景 + 边框
+            sub_rect = pg.Rect(sub_x0, sub_y0, sub_w, sub_h)
+            pg.draw.rect(screen, bg_panel, sub_rect)
+            pg.draw.rect(screen, border_color, sub_rect, width=1)
+
+            # 将 HxW 网格居中放进子面板
+            grid_w_px = W * cell_px
+            grid_h_px = H * cell_px
+            gx0 = sub_x0 + max(0, (sub_w - grid_w_px) // 2)
+            gy0 = sub_y0 + max(0, (sub_h - grid_h_px) // 2)
+
+            active_color = channel_colors[idx]
+            active_count = 0
+
+            for y in range(H):
+                for x in range(W):
+                    v = int(ch[y, x])
+                    is_active = v > 0
+                    color = active_color if is_active else bg_cell
+                    if is_active:
+                        active_count += 1
+                    rect = pg.Rect(
+                        gx0 + x * cell_px,
+                        gy0 + y * cell_px,
+                        cell_px - 1,
+                        cell_px - 1,
+                    )
+                    pg.draw.rect(screen, color, rect)
+
+                    # 可选：在格子中绘制 0/1 数值
+                    if (
+                        self.render_tensor_show_values
+                        and self._pg_font is not None
+                        and cell_px >= 14
+                    ):
+                        try:
+                            text = "1" if is_active else "0"
+                            surf = self._pg_font.render(text, True, (230, 230, 230))
+                            text_rect = surf.get_rect(
+                                center=(
+                                    gx0 + x * cell_px + cell_px / 2,
+                                    gy0 + y * cell_px + cell_px / 2,
+                                )
+                            )
+                            screen.blit(surf, text_rect)
+                        except Exception:
+                            # 字体渲染失败时静默跳过
+                            pass
+
+            # 子面板标题：通道名 + 激活格子数量
+            label = labels[idx] if idx < len(labels) else f"ch{idx}"
+            title = f"{label} (active={active_count})"
+            if self._pg_font is not None:
+                try:
+                    title_surf = self._pg_font.render(title, True, (230, 230, 230))
+                    title_rect = title_surf.get_rect(
+                        midleft=(sub_x0 + 6, sub_y0 + self._pg_font.get_height() // 2 + 2)
+                    )
+                    screen.blit(title_surf, title_rect)
+                except Exception:
+                    pass
 
     def _get_obs(self):
         """获取帧堆叠观测（C, H, W），uint8，C=4*frame_stack（CHW）"""
