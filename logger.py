@@ -17,6 +17,9 @@ class NoOpLogger:
     def add_scalars(self, *args, **kwargs):
         return None
 
+    def add_video(self, *args, **kwargs):
+        return None
+
     def flush(self):
         return None
 
@@ -44,6 +47,9 @@ class TBLogger(NoOpLogger):
     def add_scalars(self, main_tag: str, tag_scalar_dict: Dict[str, Any], global_step: int | None = None):
         self._writer.add_scalars(main_tag, tag_scalar_dict, global_step)
 
+    def add_video(self, tag: str, video_tensor, global_step: int | None = None, fps: int = 12):
+        self._writer.add_video(tag, video_tensor, global_step, fps=fps)
+
     def flush(self):
         self._writer.flush()
 
@@ -67,4 +73,3 @@ def build_logger(config) -> NoOpLogger | TBLogger:
     except Exception:
         # Safe fallback when tensorboard is not installed
         return NoOpLogger()
-
