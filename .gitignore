@@ -259,7 +259,7 @@ examples/output/
 # target/
 
 # Jupyter Notebook (uncomment if using Jupyter)
-# .ipynb_checkpoints
+.ipynb_checkpoints
 
 # IPython (uncomment if using IPython)
 # profile_default/

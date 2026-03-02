@@ -1,0 +1,209 @@
+"""Evaluation application entrypoints."""
+
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+from typing import Any
+
+from ..config import read_simple_yaml, resolve_model_path, to_namespace
+from ..factory import build_env, build_eval_model, load_checkpoint
+from ..runtime import select_device, set_global_seeds
+from .policy import choose_action
+from .stats import summarize_and_print
+
+
+def evaluate(
+    *,
+    cfg_path: str,
+    model_path: str | None,
+    episodes: int,
+    script_file: str,
+    device_str: str | None = None,
+    epsilon: float = 0.0,
+    render: bool = False,
+    seed: int | None = None,
+    algo: str | None = None,
+    cvar_alpha: float | None = None,
+) -> None:
+    """Run model evaluation loop and print summary metrics."""
+    cfg_dict = read_simple_yaml(cfg_path)
+
+    # CLI overrides should not mutate original dict by reference.
+    cfg_eval = dict(cfg_dict)
+    if seed is not None:
+        cfg_eval["seed"] = int(seed)
+        cfg_eval["env_seed"] = int(seed)
+    if render:
+        cfg_eval["render"] = True
+        cfg_eval["render_mode"] = "human"
+    else:
+        cfg_eval["render"] = False
+
+    config = to_namespace(cfg_eval)
+    device = select_device(device_str or str(getattr(config, "device", "cpu")))
+
+    eval_seed = int(seed if seed is not None else getattr(config, "seed", 1))
+    set_global_seeds(eval_seed)
+
+    env = build_env(config)
+    print(
+        f"Eval env created: {env.width}x{env.height}, "
+        f"frame_stack={env.frame_stack}, device={device.type}"
+    )
+
+    if model_path is None:
+        model_path = resolve_model_path(cfg_dict, script_file=script_file)
+    if not os.path.isfile(model_path):
+        print(f"ERROR: model checkpoint not found: {model_path}")
+        sys.exit(1)
+
+    algo_name = str(algo or cfg_dict.get("algo", "dqn")).lower()
+    cfg_eval["algo"] = algo_name
+    eval_cvar_alpha = float(cvar_alpha if cvar_alpha is not None else cfg_dict.get("cvar_alpha", 1.0))
+    eval_cvar_alpha = float(max(1e-3, min(1.0, eval_cvar_alpha)))
+
+    model = build_eval_model(cfg_eval, env, device)
+    load_checkpoint(model, model_path, device)
+    print(f"Loaded model from: {model_path}")
+
+    returns: list[float] = []
+    lengths: list[int] = []
+    foods: list[int] = []
+    reasons: list[str] = []
+
+    greedy_eps = max(0.0, float(epsilon))
+    print(
+        f"Start evaluation: episodes={episodes}, epsilon={greedy_eps:.3f}, "
+        f"render={'ON' if render else 'OFF'}"
+    )
+
+    for ep in range(1, episodes + 1):
+        env_seed = eval_seed + ep - 1
+        try:
+            env.seed(env_seed)
+        except Exception:
+            pass
+
+        obs, _info = env.reset()
+        terminated = False
+        truncated = False
+        ep_return = 0.0
+        ep_len = 0
+        info: dict[str, Any] = {}
+
+        while not (terminated or truncated):
+            act = choose_action(
+                model=model,
+                obs=obs,
+                algo=algo_name,
+                cvar_alpha=eval_cvar_alpha,
+                epsilon=greedy_eps,
+                env=env,
+                device=device,
+            )
+            obs, reward, terminated, truncated, info = env.step(act)
+            ep_return += float(reward)
+            ep_len += 1
+
+        score = int(info.get("score", getattr(env, "score", 0)))
+        reason = str(info.get("reason", "unknown"))
+        returns.append(ep_return)
+        lengths.append(ep_len)
+        foods.append(score)
+        reasons.append(reason)
+
+        print(
+            f"[Eval Episode {ep:03d}] "
+            f"foods={score} | steps={ep_len} | return={ep_return:.3f} | reason={reason}"
+        )
+
+    summarize_and_print(
+        episodes=episodes,
+        foods=foods,
+        lengths=lengths,
+        returns=returns,
+        reasons=reasons,
+    )
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description=(
+            "Evaluate a trained Snake DQN policy without further training.\n"
+            "评估已训练好的 DQN 模型性能（不进行训练）。"
+        )
+    )
+    parser.add_argument(
+        "--config",
+        type=str,
+        default=os.environ.get("SNAKE_CONFIG", "snake_env_config.yaml"),
+        help="Path to YAML config (default: snake_env_config.yaml or $SNAKE_CONFIG).",
+    )
+    parser.add_argument(
+        "--model",
+        type=str,
+        default=None,
+        help="Path to model checkpoint (.pth). Default: use model_dir/snake_dqn.pth from config.",
+    )
+    parser.add_argument(
+        "--episodes",
+        type=int,
+        default=20,
+        help="Number of evaluation episodes to run (default: 20).",
+    )
+    parser.add_argument(
+        "--device",
+        type=str,
+        default=None,
+        help="Override device string, e.g. 'cpu' or 'cuda:0'. Default: use config.device.",
+    )
+    parser.add_argument(
+        "--epsilon",
+        type=float,
+        default=0.0,
+        help="Evaluation epsilon for epsilon-greedy (0.0 = purely greedy).",
+    )
+    parser.add_argument(
+        "--algo",
+        type=str,
+        default=None,
+        help="RL algorithm for evaluation: 'dqn' or 'qrdqn'. Default: use config.algo or 'dqn'.",
+    )
+    parser.add_argument(
+        "--cvar_alpha",
+        type=float,
+        default=None,
+        help="CVaR risk level for QR-DQN evaluation (1.0 = risk-neutral mean).",
+    )
+    parser.add_argument(
+        "--render",
+        action="store_true",
+        help="Enable human-mode rendering during evaluation (may be slow on servers).",
+    )
+    parser.add_argument(
+        "--seed",
+        type=int,
+        default=None,
+        help="Evaluation seed. Default: use 'seed' from config.",
+    )
+    return parser
+
+
+def eval_main(argv: list[str] | None = None, *, script_file: str) -> None:
+    """CLI wrapper for backward-compatible eval script arguments."""
+    parser = _build_parser()
+    args = parser.parse_args(argv)
+    evaluate(
+        cfg_path=args.config,
+        model_path=args.model,
+        episodes=args.episodes,
+        script_file=script_file,
+        device_str=args.device,
+        epsilon=args.epsilon,
+        render=args.render,
+        seed=args.seed,
+        algo=args.algo,
+        cvar_alpha=args.cvar_alpha,
+    )

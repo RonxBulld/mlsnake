@@ -11,7 +11,14 @@ def test_per_add_sample_update():
     for i in range(100):
         o = (np.random.rand(*obs_shape) * 255).astype(np.uint8)
         o2 = (np.random.rand(*obs_shape) * 255).astype(np.uint8)
-        tr = Transition(obs=o, action=i % 3, reward=float(i), next_obs=o2, done=(i % 10 == 0))
+        tr = Transition(
+            obs=o,
+            action=i % 3,
+            reward=float(i),
+            next_obs=o2,
+            done=(i % 10 == 0),
+            discount=0.99,
+        )
         buf.add(tr)
 
     batch = buf.sample(32)
@@ -19,6 +26,7 @@ def test_per_add_sample_update():
     assert batch['actions'].shape == (32,)
     assert batch['weights'].shape == (32,)
     assert batch['indices'].shape == (32,)
+    assert batch['discounts'].shape == (32,)
 
     # Update priorities
     td_errors = np.random.rand(32).astype(np.float32)
@@ -31,7 +39,7 @@ def test_per_handles_nan_inf_td():
 
     for i in range(64):
         o = (np.random.rand(*obs_shape) * 255).astype(np.uint8)
-        tr = Transition(obs=o, action=i % 3, reward=float(i), next_obs=o, done=False)
+        tr = Transition(obs=o, action=i % 3, reward=float(i), next_obs=o, done=False, discount=0.99)
         buf.add(tr)
 
     batch = buf.sample(32)

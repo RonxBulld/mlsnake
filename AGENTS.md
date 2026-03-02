@@ -1,5 +1,18 @@
 # Repository Guidelines
 
+## Overall Goal & Constraints
+- **Overall goal:** keep this repo a *minimal, reproducible, easy-to-modify* Snake RL baseline (Gymnasium env + pure PyTorch agent/training), without introducing an external RL framework dependency.
+- **Non-goals:** turning this into a general RL library; chasing SOTA performance at the expense of clarity/reproducibility; adding heavyweight dependencies or complex distributed training stacks; committing large run artifacts into git.
+- **Hard constraints (do not break silently):**
+  - `snake_core.py` stays side-effect free (pure game logic) so unit tests and rollouts remain reproducible.
+  - Environment interface stays stable unless explicitly intended: CHW `uint8` observations in `[0,255]` with shape `(4 * frame_stack, H, W)`, and `Discrete(3)` actions (0=left, 1=straight, 2=right).
+  - `train_snake_dqn.py` remains the single training entry point and reads `snake_env_config.yaml`; new training options should be config-driven first.
+  - Training artifacts land under `models/snake_dqn/` and `logs/snake_dqn/` (or config overrides); avoid committing large binaries unless explicitly requested.
+  - Never hard-code credentials/cluster paths; use environment variables when needed.
+- **Definition of done (verification):**
+  - Changes are consistent with existing docs (`PROJECT_GUIDE.md`) and keep this file under 500 lines.
+  - If behavior changes: add/update tests under `tests/` and run `pytest -q` before considering the work complete.
+
 ## Project Structure & Module Organization
 - `snake_core.py` hosts pure game logic (Point, GameStateTuple, movement helpers); keep it side-effect free for reproducibility.
 - `xuancesnakeenv.py` provides a pure Gymnasium environment; observation stacking lives in `frame_stacking.py`.

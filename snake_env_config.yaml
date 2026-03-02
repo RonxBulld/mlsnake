@@ -5,6 +5,10 @@ device: "cuda:0"  # 运行设备（"cpu" 或 "cuda:0"）。
 # Environment
 env_seed: 1  # 环境随机种子（影响初始状态与随机事件）。
 max_episode_steps: 500  # 每个 episode 的最大步数上限。
+# 训练中如何处理 time_limit（truncated）：
+# - true: 视为 true terminal（更贴合“固定 500 步预算内最大化 foods/episode”的目标）
+# - false: time_limit 仅作为截断，训练时继续 bootstrap（更贴合 continuing 任务）
+time_limit_is_terminal: true
 frame_stack: 8  # 帧堆叠数量，用于提供时序信息。
 render: False  # 是否渲染（human 模式将弹窗，rgb_array 返回帧）
 render_mode: "human"  # 支持 human（pygame）与 rgb_array。
@@ -42,11 +46,21 @@ fc_hidden_sizes: [128, 64]
 activation: "silu"
 num_quantiles: 51        # QR-DQN 使用的分位数个数（仅当 algo == "qrdqn" 时生效）
 cvar_alpha: 0.3          # CVaR 风险系数：1.0 表示风险中性；0.3 表示默认考察最差 30% 情况。
+# Double-target 聚合策略（用于 next_action 选择）：CVaR 通常更稳健，减少灾难性过估计。
+qrdqn_target_agg: "cvar"
+qrdqn_target_cvar_alpha: 0.3
+
+# NoisyNet（端到端探索；推理时 epsilon 可为 0，不属于规则护栏）
+use_noisy: true
+noisy_std_init: 0.5
+
+# Multi-step return（默认关闭；>1 需要额外验证稳定性）
+n_step: 1
 
 # Training
 seed: 1
 buffer_size: 200000
-batch_size: 256
+batch_size: 2048
 learning_rate: 0.00007
 lr_warmup_steps: 50000          # 学习率预热步数：从 0 线性增加到 learning_rate
 lr_decay_from_steps: 5000000    # 学习率开始衰减的步数（global_step）
@@ -54,11 +68,11 @@ lr_decay_steps: 15000000        # 学习率线性衰减持续的步数
 lr_final_factor: 0.2            # 衰减结束时的学习率比例（最终 lr = learning_rate * lr_final_factor）
 gamma: 0.99
 
-start_greedy: 1.0
-end_greedy: 0.03
+start_greedy: 0.4
+end_greedy: 0.02
 decay_step_greedy: 2500000
 sync_frequency: 500
-training_frequency: 4
+training_frequency: 32
 running_steps: 20000000
 start_training: 10000
 episode_log_interval: 100  # 训练控制台区间统计的窗口宽度（每 N 局打印一次汇总）
@@ -91,7 +105,7 @@ recency_bias: 0.2
 recency_power: 1.0
 
 # Vectorized env (GPU-friendly defaults)
-num_envs: 8
+num_envs: 16
 vector_backend: "async"
 vector_shared_memory: true
 

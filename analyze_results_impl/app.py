@@ -1,0 +1,62 @@
+"""Application workflow for training-result analysis."""
+
+from __future__ import annotations
+
+import os
+
+from .export import save_statistics_json
+from .plots import generate_visualizations
+from .reader import extract_metrics_from_subdirs, find_latest_log_dir
+from .report import generate_report
+
+
+def main() -> None:
+    """Run full analysis workflow using default repo paths."""
+
+    script_dir = os.path.dirname(os.path.abspath(__file__))
+    repo_dir = os.path.dirname(script_dir)
+    default_log_root = os.path.join(repo_dir, "logs", "snake_dqn")
+
+    log_dir = find_latest_log_dir(default_log_root)
+    if log_dir is None:
+        print(f"警告: 日志目录不存在: {default_log_root}")
+        return
+    print(f"使用日志目录: {log_dir}")
+
+    output_dir = repo_dir
+    os.makedirs(output_dir, exist_ok=True)
+    config_path = os.path.join(repo_dir, "snake_env_config.yaml")
+
+    print("=" * 60)
+    print("开始分析训练结果...")
+    print("=" * 60)
+
+    print("\n1. 读取 TensorBoard 日志...")
+    metrics = extract_metrics_from_subdirs(log_dir)
+    if not metrics:
+        print("错误: 未能从日志中提取到任何指标")
+        print("请确保:")
+        print("  1. TensorBoard 日志文件存在")
+        print("  2. 已安装 tensorboard 或 tensorflow")
+        return
+
+    print(f"成功提取 {len(metrics)} 个指标:")
+    for tag in sorted(metrics.keys()):
+        print(f"  - {tag}: {len(metrics[tag])} 个数据点")
+
+    print("\n2. 生成可视化图表...")
+    generate_visualizations(metrics, output_dir, config_path)
+
+    print("\n3. 生成分析报告...")
+    generate_report(metrics, output_dir, config_path)
+
+    print("\n4. 保存统计数据...")
+    save_statistics_json(metrics, output_dir)
+
+    print("\n" + "=" * 60)
+    print("分析完成！")
+    print("=" * 60)
+    print(f"\n输出文件:")
+    print(f"  - {os.path.join(output_dir, 'training_metrics_plots.png')}")
+    print(f"  - {os.path.join(output_dir, 'training_analysis_report.md')}")
+    print(f"  - {os.path.join(output_dir, 'training_stats.json')}")

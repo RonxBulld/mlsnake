@@ -18,7 +18,7 @@ def test_newer_samples_get_higher_probability():
     # Fill buffer with dummy transitions (equal rewards/td initially)
     for i in range(cap):
         o = (np.zeros(obs_shape, dtype=np.uint8) + i % 255).astype(np.uint8)
-        tr = Transition(obs=o, action=0, reward=0.0, next_obs=o, done=False)
+        tr = Transition(obs=o, action=0, reward=0.0, next_obs=o, done=False, discount=0.99)
         buf.add(tr)
 
     # Sample many times and count indices
@@ -36,4 +36,3 @@ def test_newer_samples_get_higher_probability():
 
     # Newest should be noticeably larger than oldest with high probability
     assert newest > oldest, (newest, oldest)
-
