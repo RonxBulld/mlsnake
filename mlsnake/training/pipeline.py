@@ -4,23 +4,19 @@ from __future__ import annotations
 
 import sys
 
-from logger import build_logger
-from snake_visualizer import SnakeTrainingVisualizer
+from mlsnake.agents.factory import build_agent
+from mlsnake.config.env_config import read_simple_yaml, to_namespace
+from mlsnake.config.train_config import default_food_curve_path, resolve_train_config_path
+from mlsnake.env import SnakeEnv
+from mlsnake.utils.logging import build_logger
+from mlsnake.utils.matplotlib_setup import setup_headless_matplotlib
+from mlsnake.utils.runtime import configure_torch_threads, set_global_seeds
 
-from ..config import (
-    default_food_curve_path,
-    read_simple_yaml,
-    resolve_train_config_path,
-    to_namespace,
-)
-from ..factory import build_agent, build_env
-from ..runtime import configure_torch_threads, set_global_seeds
 from .io_helpers import make_tui_viewer, plot_final_curves, print_training_header, save_model
-from .matplotlib_setup import setup_headless_matplotlib
 from .progress import TrainProgressReporter
 
 
-def run_training(cfg_path: str, *, script_file: str) -> None:
+def run_training(cfg_path: str, *, script_file: str | None = None) -> None:
     """Run training pipeline from a resolved config file path."""
     cfg_dict = read_simple_yaml(cfg_path)
     config = to_namespace(cfg_dict)
@@ -34,11 +30,13 @@ def run_training(cfg_path: str, *, script_file: str) -> None:
     set_global_seeds(int(getattr(config, "seed", 1)))
     configure_torch_threads(config)
 
-    env = build_env(config)
+    env = SnakeEnv(config)
     logger = build_logger(config)
     agent = build_agent(cfg_dict, env=env, logger=logger)
 
     num_envs = print_training_header(cfg_path, config, agent, logger, plot_path)
+
+    from mlsnake.visualization import SnakeTrainingVisualizer
 
     visualizer = SnakeTrainingVisualizer(config, logger=logger)
     tui_viewer = make_tui_viewer(config, num_envs)
@@ -73,7 +71,7 @@ def run_training(cfg_path: str, *, script_file: str) -> None:
         pass
 
 
-def train_main(argv: list[str] | None = None, *, script_file: str) -> None:
+def train_main(argv: list[str] | None = None, *, script_file: str | None = None) -> None:
     """CLI wrapper for backward-compatible `python train_snake_dqn.py [config]`."""
     args = list(sys.argv if argv is None else argv)
     cfg_path = resolve_train_config_path(args)

@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from replay_buffer import Transition
+from mlsnake.replay import Transition
 
 
 @dataclass

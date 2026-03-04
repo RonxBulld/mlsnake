@@ -1,9 +1,4 @@
-"""QR-DQN + CVaR variant for Snake (PER + Double targets + Dueling heads).
-
-English: Distributional RL often improves long-horizon control without adding
-hand-crafted features; CVaR aggregation provides a simple risk knob.
-中文：分布式 RL（QR-DQN）不引入特征工程即可提升长视野信用分配；CVaR 聚合提供风险偏好超参。
-"""
+"""QR-DQN + CVaR variant for Snake (PER + Double targets + Dueling heads)."""
 
 from __future__ import annotations
 
@@ -12,7 +7,8 @@ from typing import Any
 import numpy as np
 import torch
 
-from dqn_models import DuelingQRDQN
+from mlsnake.models import DuelingQRDQN
+
 from .dqn_agent import SnakePerDuelingDDQNAgent
 
 
@@ -22,7 +18,6 @@ class SnakePerQRDQNAgent(SnakePerDuelingDDQNAgent):
     def __init__(self, config: Any, env: Any, logger: Any = None) -> None:
         super().__init__(config, env, logger)
 
-        # Rebuild online/target networks as QR-DQN variants.
         c, h, w = env.observation_space.shape
         n_actions = int(env.action_space.n)
         self.num_quantiles = int(getattr(self.config, "num_quantiles", 51))
@@ -60,7 +55,6 @@ class SnakePerQRDQNAgent(SnakePerDuelingDDQNAgent):
         self.target.load_state_dict(self.online.state_dict())
         self.target.eval()
 
-        # Quantile locations τ_i in (0,1) for QR loss.
         self.taus = torch.linspace(
             0.0 + 0.5 / float(self.num_quantiles),
             1.0 - 0.5 / float(self.num_quantiles),
@@ -68,22 +62,17 @@ class SnakePerQRDQNAgent(SnakePerDuelingDDQNAgent):
             device=self.device,
         )
 
-        # CVaR risk level for behavior policy (act()).
         self.cvar_alpha = float(getattr(self.config, "cvar_alpha", 1.0))
         self.cvar_alpha = float(np.clip(self.cvar_alpha, 1e-3, 1.0))
 
-        # Double-target action selection aggregation (mean vs CVaR).
         self.target_agg = str(getattr(self.config, "qrdqn_target_agg", "mean")).lower()
         self.target_cvar_alpha = float(getattr(self.config, "qrdqn_target_cvar_alpha", self.cvar_alpha))
         self.target_cvar_alpha = float(np.clip(self.target_cvar_alpha, 1e-3, 1.0))
 
-        # Optimizer must point to new QR-DQN parameters.
         base_lr = float(getattr(self.config, "learning_rate", 2e-4))
         self.optimizer = torch.optim.Adam(self.online.parameters(), lr=base_lr, eps=1e-5)
 
-    # ---- CVaR aggregation helpers ----
     def _get_taus(self) -> torch.Tensor:
-        # Ensure taus is always on the correct device.
         if not isinstance(self.taus, torch.Tensor) or self.taus.device != self.device:
             self.taus = self.taus.to(self.device)
         return self.taus
@@ -99,7 +88,6 @@ class SnakePerQRDQNAgent(SnakePerDuelingDDQNAgent):
         mask = mask / mask.sum()
         return (dist * mask.view(1, 1, -1)).sum(dim=-1)
 
-    # ---- Overrides ----
     def act(self, obs: np.ndarray) -> int:
         eps = float(self._epsilon())
         if np.random.rand() < eps:
@@ -107,7 +95,7 @@ class SnakePerQRDQNAgent(SnakePerDuelingDDQNAgent):
         with torch.no_grad():
             self._maybe_reset_noise()
             x = torch.as_tensor(obs, device=self.device).unsqueeze(0)
-            dist = self.online(x)  # (1, A, N)
+            dist = self.online(x)
             q = self._cvar_from_dist(dist, float(self.cvar_alpha))
             return int(q.argmax(dim=1).item())
 
@@ -115,14 +103,13 @@ class SnakePerQRDQNAgent(SnakePerDuelingDDQNAgent):
         with torch.no_grad():
             self._maybe_reset_noise()
             x = torch.as_tensor(obs_batch, device=self.device)
-            dist = self.online(x)  # (B, A, N)
+            dist = self.online(x)
             q = self._cvar_from_dist(dist, float(self.cvar_alpha))
             return q
 
     def _learn_step(self) -> None:
         batch = self.buffer.sample(int(self.batch_size))
 
-        # Keep NoisyNet noise fixed across all forwards before backward().
         self._maybe_reset_noise()
 
         obs = torch.from_numpy(batch["obs"]).to(self.device, non_blocking=True)
@@ -138,43 +125,37 @@ class SnakePerQRDQNAgent(SnakePerDuelingDDQNAgent):
         n_q = int(self.num_quantiles)
 
         def _compute_loss():
-            # dist: (B, A, N)
             dist = self.online(obs)
-            dist_sa = dist.gather(1, actions.view(-1, 1, 1).expand(-1, 1, n_q)).squeeze(1)  # (B, N)
+            dist_sa = dist.gather(1, actions.view(-1, 1, 1).expand(-1, 1, n_q)).squeeze(1)
 
             with torch.no_grad():
-                # Double DQN: online net for argmax, target net for evaluation.
-                next_dist_online = self.online(next_obs)  # (B, A, N)
+                next_dist_online = self.online(next_obs)
                 if str(self.target_agg) == "cvar":
                     next_q = self._cvar_from_dist(next_dist_online, float(self.target_cvar_alpha))
                 else:
                     next_q = next_dist_online.mean(dim=-1)
-                next_actions = next_q.argmax(dim=1, keepdim=True)  # (B, 1)
+                next_actions = next_q.argmax(dim=1, keepdim=True)
 
-                next_dist_target = self.target(next_obs)  # (B, A, N)
+                next_dist_target = self.target(next_obs)
                 next_dist_sa = next_dist_target.gather(
                     1, next_actions.view(-1, 1, 1).expand(-1, 1, n_q)
-                ).squeeze(1)  # (B, N)
+                ).squeeze(1)
 
                 target_dist = rewards.unsqueeze(-1) + (1.0 - dones).unsqueeze(-1) * discounts.unsqueeze(-1) * next_dist_sa
 
-            # Pairwise TD errors delta_{ij} = T Z_j - Z_i
-            td_errors = target_dist.unsqueeze(1) - dist_sa.unsqueeze(2)  # (B, N, N)
+            td_errors = target_dist.unsqueeze(1) - dist_sa.unsqueeze(2)
 
-            # Huber loss (SmoothL1 with beta=1.0), written explicitly for clarity.
             abs_delta = td_errors.abs()
-            huber = torch.where(abs_delta < 1.0, 0.5 * td_errors * td_errors, abs_delta - 0.5)  # (B, N, N)
+            huber = torch.where(abs_delta < 1.0, 0.5 * td_errors * td_errors, abs_delta - 0.5)
 
-            # Quantile regression weights |τ_i - 1_{delta<0}|
             tau = taus.view(1, n_q, 1)
             indicator = (td_errors.detach() < 0.0).float()
             quantile_weight = torch.abs(tau - indicator)
 
-            loss_per_element = quantile_weight * huber  # (B, N, N)
-            loss_per_sample = loss_per_element.mean(dim=2).sum(dim=1)  # (B,)
+            loss_per_element = quantile_weight * huber
+            loss_per_sample = loss_per_element.mean(dim=2).sum(dim=1)
             loss = (loss_per_sample * weights).mean()
 
-            # PER priorities: expectation TD error (mean over quantiles).
             current_q = dist_sa.mean(dim=1)
             target_q = target_dist.mean(dim=1)
             td_expectation = target_q - current_q

@@ -6,9 +6,9 @@ import os
 from argparse import Namespace
 from typing import Any
 
-from snake_visualizer import SnakeTUIViewer
-
-from ..config import resolve_model_path
+from mlsnake.config.env_config import DEFAULT_CONFIG_PATH, FALLBACK_CONFIG_PATH
+from mlsnake.config.train_config import default_food_curve_path, resolve_model_path
+from mlsnake.visualization import SnakeTUIViewer
 
 
 def make_tui_viewer(config: Namespace, num_envs: int) -> SnakeTUIViewer | None:
@@ -44,12 +44,13 @@ def print_training_header(
     )
 
     print("开始训练...")
-    if cfg_path != "snake_env_config.yaml":
+    default_basenames = (os.path.basename(DEFAULT_CONFIG_PATH), FALLBACK_CONFIG_PATH)
+    if os.path.basename(cfg_path) not in default_basenames:
         print(f"使用自定义配置文件: {cfg_path}")
     return num_envs
 
 
-def save_model(agent: Any, cfg_dict: dict[str, Any], script_file: str) -> str:
+def save_model(agent: Any, cfg_dict: dict[str, Any], script_file: str | None) -> str:
     """Save final checkpoint and return resolved path."""
     model_path = resolve_model_path(cfg_dict, script_file=script_file)
     os.makedirs(os.path.dirname(model_path), exist_ok=True)
@@ -57,8 +58,10 @@ def save_model(agent: Any, cfg_dict: dict[str, Any], script_file: str) -> str:
     return model_path
 
 
-def plot_final_curves(env: Any, *, script_file: str, num_envs: int, plot_path: str) -> None:
+def plot_final_curves(env: Any, *, script_file: str | None, num_envs: int, plot_path: str) -> None:
     """Render final curve artifacts when single-env mode is used."""
+    from mlsnake.config.train_config import resolve_script_path
+
     if num_envs > 1:
         print(
             "并行环境训练完成：为避免竞争写入，已跳过自动曲线绘制。"
@@ -70,7 +73,6 @@ def plot_final_curves(env: Any, *, script_file: str, num_envs: int, plot_path: s
         print(f"最终食物曲线图已保存至: {plot_path}")
 
     if hasattr(env, "plot_rewards_curve"):
-        script_dir = os.path.dirname(os.path.abspath(script_file))
-        rewards_plot = os.path.join(script_dir, "snake_rewards_final.png")
+        rewards_plot = resolve_script_path(script_file, "snake_rewards_final.png")
         env.plot_rewards_curve(rewards_plot)
         print(f"最终食物/奖励(foods per episode)曲线图已保存至: {rewards_plot}")

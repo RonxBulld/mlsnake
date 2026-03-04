@@ -6,11 +6,7 @@ import torch
 
 
 class _DqnLearningMixin:
-    """Reusable optimizer/update helpers + vanilla DQN learn step.
-
-    This mixin centralizes shared learning plumbing so QR-DQN and DQN agents
-    can reuse the same optimizer-step and logging behavior.
-    """
+    """Reusable optimizer/update helpers + vanilla DQN learn step."""
 
     def _soft_update(self) -> None:
         tau = float(self._current_tau())
@@ -93,7 +89,6 @@ class _DqnLearningMixin:
 
         batch = self.buffer.sample(int(self.batch_size))
 
-        # NoisyNet: keep one sampled noise realization across this whole update.
         self._maybe_reset_noise()
 
         obs = torch.from_numpy(batch["obs"]).to(self.device, non_blocking=True)

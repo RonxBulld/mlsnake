@@ -1,4 +1,4 @@
-from snake_agents_impl.dqn_train_vector_info import (
+from mlsnake.training.runners.vector_info import (
     _extract_ate_food,
     _extract_end_reason,
     _extract_final_observation,

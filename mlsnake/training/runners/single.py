@@ -1,26 +1,16 @@
-"""Single-env training loop for Snake DQN agents.
-
-English: Keep this file focused on the single-environment case and reusable
-utilities.
-中文：本文件聚焦单环境训练流程，通用 n-step/进度工具已拆分到独立模块。
-"""
+"""Single-env training loop for Snake DQN agents."""
 
 from __future__ import annotations
 
-from typing import Any, Callable, Dict, Optional
 import time
+from typing import Any, Callable, Dict, Optional
 
-from .dqn_train_nstep import _NStepAdder, _StepItem
-from .dqn_train_progress import _DqnTrainProgressMixin
+from mlsnake.training.progress import _DqnTrainProgressMixin
+from mlsnake.training.runners.nstep import _NStepAdder, _StepItem
 
 
 class _DqnTrainSingleEnvMixin(_DqnTrainProgressMixin):
     """Mixin that provides the single-environment training loop."""
-
-    # NOTE: Concrete agent must define:
-    # - self.env, self.buffer, self.gamma, self.global_step, self.episode
-    # - self.start_training, self.training_frequency
-    # - self.act(), self._learn_step(), self._epsilon(), self._apply_episode_end_shaping()
 
     def _train_single_env(
         self,
@@ -34,8 +24,6 @@ class _DqnTrainSingleEnvMixin(_DqnTrainProgressMixin):
         ep_len = 0
 
         nstep = _NStepAdder(n_step=int(getattr(self, "n_step", 1)), gamma=float(self.gamma))
-        # Whether time-limit truncation should be treated as a true terminal.
-        # Default=True matches the episodic objective (foods within max_episode_steps).
         time_limit_is_terminal = bool(getattr(self.config, "time_limit_is_terminal", True))
         start_t = time.perf_counter()
 
@@ -43,13 +31,9 @@ class _DqnTrainSingleEnvMixin(_DqnTrainProgressMixin):
             action = int(self.act(obs))
             next_obs, reward, terminated, truncated, info = self.env.step(action)
 
-            # Truncation semantics are configurable:
-            # - time_limit_is_terminal=True  -> treat truncation as terminal (episodic horizon)
-            # - time_limit_is_terminal=False -> bootstrap through time limit (continuing task)
             episode_end = bool(terminated or truncated)
             terminal = bool(terminated or (truncated and time_limit_is_terminal))
 
-            # Update episode stats first so shaping sees the full episode.
             ep_len += 1
             if bool(info.get("ate_food", False)):
                 foods_this_ep += 1
@@ -74,7 +58,6 @@ class _DqnTrainSingleEnvMixin(_DqnTrainProgressMixin):
                 )
                 ep_reward += float(shaped_reward - base_reward)
 
-            # n-step add (emit 0..k transitions).
             for tr in nstep.push(
                 _StepItem(
                     obs=obs,
@@ -92,7 +75,6 @@ class _DqnTrainSingleEnvMixin(_DqnTrainProgressMixin):
 
             obs = next_obs
 
-            # Learn (frequency defined on env-step index).
             if int(self.global_step) >= int(self.start_training) and (
                 int(self.global_step) % int(self.training_frequency) == 0
             ):
@@ -119,7 +101,6 @@ class _DqnTrainSingleEnvMixin(_DqnTrainProgressMixin):
                 except Exception:
                     end_reason = None
 
-                # Reset env AFTER we have flushed n-step and recorded end info.
                 obs, _ = self.env.reset()
 
                 if self.logger is not None:

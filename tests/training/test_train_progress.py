@@ -1,5 +1,5 @@
-from mlsnake.train_pipeline_impl.progress import EpisodeWindowAggregator
-from mlsnake.train_pipeline_impl.timefmt import format_duration
+from mlsnake.training.progress import EpisodeWindowAggregator
+from mlsnake.utils.timing import format_duration
 
 
 class _DummyLogger:

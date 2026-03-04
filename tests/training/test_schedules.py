@@ -2,7 +2,7 @@ import math
 
 import pytest
 
-from schedules import (
+from mlsnake.config.schedules import (
     Schedule,
     constant_schedule,
     linear_schedule,

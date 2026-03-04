@@ -1,13 +1,94 @@
-"""Progress callback adapters and episode-window aggregators."""
+"""Shared progress-callback emitters and episode-window aggregators."""
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Callable, Dict, Optional
 
-from snake_visualizer import SnakeTUIViewer, SnakeTrainingVisualizer
+from mlsnake.utils.timing import format_duration
 
-from .timefmt import format_duration
+
+class _DqnTrainProgressMixin:
+    """Provide reusable step/episode progress callback payload emitters."""
+
+    def _emit_step_progress(
+        self,
+        progress_callback: Optional[Callable[[Dict[str, Any]], None]],
+        *,
+        start_t: float,
+        total_env_steps: int,
+        foods_this_ep: int,
+        ep_len: int,
+        ep_return: float,
+    ) -> None:
+        if progress_callback is None:
+            return
+        elapsed = max(1e-6, time.perf_counter() - start_t)
+        sps = float(self.global_step) / elapsed
+        remaining = max(0, int(total_env_steps) - int(self.global_step))
+        eta_sec = float(remaining) / max(1e-6, sps)
+        try:
+            progress_callback(
+                {
+                    "event": "step",
+                    "global_step": int(self.global_step),
+                    "total_steps": int(total_env_steps),
+                    "episode": int(self.episode),
+                    "epsilon": float(self._epsilon()),
+                    "updates": int(getattr(self, "_updates", 0)),
+                    "last_td_loss": float(getattr(self, "_last_td_loss", float("nan"))),
+                    "elapsed_sec": float(elapsed),
+                    "eta_sec": float(eta_sec),
+                    "sps": float(sps),
+                    "foods_this_ep": int(foods_this_ep),
+                    "ep_len": int(ep_len),
+                    "ep_return": float(ep_return),
+                }
+            )
+        except Exception:
+            pass
+
+    def _emit_episode_end_progress(
+        self,
+        progress_callback: Optional[Callable[[Dict[str, Any]], None]],
+        *,
+        start_t: float,
+        total_env_steps: int,
+        foods_this_ep: int,
+        ep_len: int,
+        ep_return: float,
+        end_reason: Any,
+        max_foods_ever: int,
+    ) -> None:
+        if progress_callback is None:
+            return
+        elapsed = max(1e-6, time.perf_counter() - start_t)
+        sps = float(self.global_step) / elapsed
+        remaining = max(0, int(total_env_steps) - int(self.global_step))
+        eta_sec = float(remaining) / max(1e-6, sps)
+        try:
+            progress_callback(
+                {
+                    "event": "episode_end",
+                    "global_step": int(self.global_step),
+                    "total_steps": int(total_env_steps),
+                    "episode": int(self.episode),
+                    "epsilon": float(self._epsilon()),
+                    "updates": int(getattr(self, "_updates", 0)),
+                    "last_td_loss": float(getattr(self, "_last_td_loss", float("nan"))),
+                    "elapsed_sec": float(elapsed),
+                    "eta_sec": float(eta_sec),
+                    "sps": float(sps),
+                    "foods_this_ep": int(foods_this_ep),
+                    "max_foods_ever": int(max_foods_ever),
+                    "ep_len": int(ep_len),
+                    "ep_return": float(ep_return),
+                    "end_reason": end_reason,
+                }
+            )
+        except Exception:
+            pass
 
 
 @dataclass
@@ -98,7 +179,6 @@ class EpisodeWindowAggregator:
             f"停止原因统计: {reasons_text}{time_suffix}"
         )
 
-        # Keep dashboard parity with legacy script window-level reason counters.
         try:
             self.logger.add_scalars(
                 "window/end_reasons",
@@ -133,8 +213,8 @@ class TrainProgressReporter:
         env: Any,
         agent: Any,
         logger: Any,
-        visualizer: SnakeTrainingVisualizer,
-        tui_viewer: SnakeTUIViewer | None,
+        visualizer: Any,
+        tui_viewer: Any,
         use_console_progress: bool,
         episode_log_interval: int,
     ) -> None:

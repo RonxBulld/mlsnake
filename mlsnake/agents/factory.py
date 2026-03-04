@@ -7,18 +7,20 @@ from typing import Any, Dict
 
 import torch
 
-from dqn_models import DuelingDQN, DuelingQRDQN
-from snake_agents import SnakePerDuelingDDQNAgent, SnakePerQRDQNAgent
-from xuancesnakeenv import XuanceSnakeEnv
+from mlsnake.env import SnakeEnv
+from mlsnake.models import DuelingDQN, DuelingQRDQN
+
+from .dqn_agent import SnakePerDuelingDDQNAgent
+from .qrdqn_agent import SnakePerQRDQNAgent
 
 
-def build_env(config: Namespace) -> XuanceSnakeEnv:
+def build_env(config: Namespace) -> SnakeEnv:
     """Build Gymnasium-compatible Snake environment."""
 
-    return XuanceSnakeEnv(config)
+    return SnakeEnv(config)
 
 
-def build_agent(config_dict: Dict[str, Any], env: XuanceSnakeEnv, logger: Any) -> Any:
+def create_agent(config_dict: Dict[str, Any], env: SnakeEnv, logger: Any) -> Any:
     """Build DQN-family agent based on ``algo`` config key."""
 
     algo = str(config_dict.get("algo", "dqn")).lower()
@@ -27,7 +29,10 @@ def build_agent(config_dict: Dict[str, Any], env: XuanceSnakeEnv, logger: Any) -
     return SnakePerDuelingDDQNAgent(config=config_dict, env=env, logger=logger)
 
 
-def build_eval_model(config: Dict[str, Any], env: XuanceSnakeEnv, device: torch.device) -> torch.nn.Module:
+build_agent = create_agent  # backward-compatible alias
+
+
+def build_eval_model(config: Dict[str, Any], env: SnakeEnv, device: torch.device) -> torch.nn.Module:
     """Construct evaluation model that mirrors training architecture."""
 
     algo = str(config.get("algo", "dqn")).lower()

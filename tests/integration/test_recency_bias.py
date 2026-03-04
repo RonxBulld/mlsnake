@@ -1,6 +1,6 @@
 import numpy as np
 
-from replay_buffer import PrioritizedReplayBuffer, Transition
+from mlsnake.replay import PrioritizedReplayBuffer, Transition
 
 
 def test_newer_samples_get_higher_probability():

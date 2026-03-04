@@ -1,8 +1,4 @@
-"""Standalone PER + Dueling Double DQN agent (core logic).
-
-English: Keeps the agent implementation pure-PyTorch and headless-friendly.
-中文：纯 PyTorch 实现（不依赖 Xuance），并保持 headless 训练/评估可运行。
-"""
+"""Standalone PER + Dueling Double DQN agent (core logic)."""
 
 from __future__ import annotations
 
@@ -13,16 +9,16 @@ import numpy as np
 import torch
 import torch.nn as nn
 
-from dqn_models import DuelingDQN
-from replay_buffer import PrioritizedReplayBuffer
-from schedules import Schedule, constant_schedule, linear_schedule
-from .dqn_learning import _DqnLearningMixin
-from .dqn_train_single import _DqnTrainSingleEnvMixin
-from .dqn_train_vector import _DqnTrainVectorEnvMixin
+from mlsnake.config.schedules import Schedule, constant_schedule, linear_schedule
+from mlsnake.models import DuelingDQN
+from mlsnake.replay import PrioritizedReplayBuffer
+from mlsnake.training.runners.single import _DqnTrainSingleEnvMixin
+from mlsnake.training.runners.vector import _DqnTrainVectorEnvMixin
+
+from .learning import _DqnLearningMixin
 
 
 def _as_namespace(d: dict) -> SimpleNamespace:
-    # Keep config handling permissive: accept dict or Namespace-like.
     return SimpleNamespace(**d)
 
 
@@ -32,26 +28,22 @@ class SnakePerDuelingDDQNAgent(
     """Python-only DQN agent with PER, double targets and dueling heads."""
 
     def __init__(self, config: Any, env: Any, logger: Any = None) -> None:
-        # Accept dict or Namespace
         if isinstance(config, dict):
             config = _as_namespace(config)
         self.config = config
         self.env = env
         self.logger = logger
 
-        # Device selection (gracefully fall back to CPU).
         dev = str(getattr(config, "device", "cpu"))
         if dev.startswith("cuda") and not torch.cuda.is_available():
             dev = "cpu"
         self.device = torch.device(dev)
         if self.device.type == "cuda":
-            # Fixed-size conv inputs benefit from cudnn autotuning.
             try:
                 torch.backends.cudnn.benchmark = True
             except Exception:
                 pass
 
-        # AMP support (CUDA only by default).
         self.use_amp = bool(getattr(config, "use_amp", dev.startswith("cuda"))) and self.device.type == "cuda"
         if self.use_amp:
             try:
@@ -65,15 +57,10 @@ class SnakePerDuelingDDQNAgent(
             except Exception:
                 self.use_amp = False
 
-        # Spaces
         c, h, w = env.observation_space.shape
         n_actions = int(env.action_space.n)
 
-        # ---- Model ----
         use_noisy = bool(getattr(config, "use_noisy", False))
-        # NoisyNet requires careful noise management: we must not resample noise
-        # inside forward() when the agent will do multiple forward passes before
-        # a backward() (Double-DQN style). See dqn_models.NoisyLinear for details.
         self.use_noisy = bool(use_noisy)
         noisy_std_init = float(getattr(config, "noisy_std_init", 0.5))
         self.online = DuelingDQN(
@@ -101,7 +88,6 @@ class SnakePerDuelingDDQNAgent(
         self.target.load_state_dict(self.online.state_dict())
         self.target.eval()
 
-        # ---- Optim & schedules ----
         base_lr = float(getattr(config, "learning_rate", 2e-4))
         warmup_steps = int(getattr(config, "lr_warmup_steps", 0))
         decay_from = int(getattr(config, "lr_decay_from_steps", 0))
@@ -111,7 +97,6 @@ class SnakePerDuelingDDQNAgent(
         if warmup_steps <= 0 and (decay_steps <= 0 or lr_final_factor == 1.0):
             self.lr_schedule: Schedule = constant_schedule(base_lr)
         else:
-            # Piecewise schedule: warmup -> plateau -> linear decay.
             def _lr_fn(t: int) -> float:
                 t = int(t)
                 if warmup_steps > 0 and t < warmup_steps:
@@ -134,7 +119,6 @@ class SnakePerDuelingDDQNAgent(
             else None
         )
 
-        # Target updates
         self.sync_frequency = int(getattr(config, "sync_frequency", 500))
         self.soft = str(getattr(config, "target_update_type", "soft")).lower() == "soft"
         self.tau = float(getattr(config, "target_tau", 0.003))
@@ -146,7 +130,6 @@ class SnakePerDuelingDDQNAgent(
             except Exception:
                 self.tau_warmup_value = None
 
-        # Replay buffer + PER
         self.batch_size = int(getattr(config, "batch_size", 256))
         self.buffer = PrioritizedReplayBuffer(
             capacity=int(getattr(config, "buffer_size", 50_000)),
@@ -159,7 +142,6 @@ class SnakePerDuelingDDQNAgent(
             recency_power=float(getattr(config, "recency_power", 1.0)),
         )
 
-        # Exploration (epsilon-greedy) schedule
         eps_start = float(getattr(config, "start_greedy", 1.0))
         eps_end = float(getattr(config, "end_greedy", 0.05))
         eps_decay_steps = int(getattr(config, "decay_step_greedy", 150_000))
@@ -170,26 +152,21 @@ class SnakePerDuelingDDQNAgent(
             t0=0,
         )
 
-        # n-step return (end-to-end, no extra features)
         self.n_step = int(max(1, getattr(config, "n_step", 1)))
 
-        # Tail-risk shaping (optional; default 0 disables)
         self.short_ep_min_len = int(getattr(config, "short_ep_min_len", 0))
         self.short_ep_penalty = float(getattr(config, "short_ep_penalty", 0.0))
         self.short_ep_from_steps = int(getattr(config, "short_ep_from_steps", 0))
         self.starv_extra_penalty = float(getattr(config, "starvation_extra_penalty", 0.0))
         self.starv_extra_from_steps = int(getattr(config, "starvation_extra_from_steps", 0))
 
-        # Frequencies
         self.training_frequency = int(getattr(config, "training_frequency", 8))
         self.start_training = int(getattr(config, "start_training", 10_000))
 
-        # Bookkeeping
         self.global_step = 0
         self.episode = 0
         self._updates = 0
 
-    # ---- Public API ----
     def act(self, obs: np.ndarray) -> int:
         eps = float(self._epsilon())
         if np.random.rand() < eps:
@@ -199,12 +176,10 @@ class SnakePerDuelingDDQNAgent(
             x = torch.as_tensor(obs, device=self.device).unsqueeze(0)
             q = self.online(x)
             if q.dim() == 3:
-                # Safety: distributional head accidentally used without override.
                 q = q.mean(dim=-1)
             return int(q.argmax(dim=1).item())
 
     def _q_values_batch(self, obs_batch: np.ndarray) -> torch.Tensor:
-        # Vector env helper: return (B, A) torch tensor on self.device.
         with torch.no_grad():
             self._maybe_reset_noise()
             x = torch.as_tensor(obs_batch, device=self.device)
@@ -219,7 +194,6 @@ class SnakePerDuelingDDQNAgent(
         progress_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
         progress_interval: int = 1000,
     ) -> None:
-        # Branch: vectorized multi-env or single env.
         num_envs = int(getattr(self.config, "num_envs", 1))
         if num_envs <= 1:
             self._train_single_env(total_env_steps, progress_callback, progress_interval)
@@ -239,12 +213,10 @@ class SnakePerDuelingDDQNAgent(
         os.makedirs(os.path.dirname(path), exist_ok=True)
         torch.save({"online": self.online.state_dict()}, path)
 
-    # ---- Internal helpers ----
     def _epsilon(self) -> float:
         return float(self._eps_schedule(int(self.global_step)))
 
     def _maybe_reset_noise(self) -> None:
-        # Reset NoisyNet noise once per action selection / learning step.
         if not bool(getattr(self, "use_noisy", False)):
             return
         if not bool(getattr(self.online, "training", False)):
@@ -252,7 +224,6 @@ class SnakePerDuelingDDQNAgent(
         try:
             self.online.reset_noise()
         except Exception:
-            # Keep exploration optional: don't crash if a custom net lacks reset_noise().
             pass
 
     def _current_tau(self) -> float:
@@ -269,7 +240,6 @@ class SnakePerDuelingDDQNAgent(
         ep_reward: float,
         reason: Optional[str],
     ) -> float:
-        # Default: do nothing; shaping is enabled only when config sets non-zero.
         r = float(base_reward)
         gs = int(self.global_step)
 
