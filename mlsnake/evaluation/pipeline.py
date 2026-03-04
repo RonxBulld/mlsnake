@@ -7,9 +7,11 @@ import os
 import sys
 from typing import Any
 
-from ..config import read_simple_yaml, resolve_model_path, to_namespace
-from ..factory import build_env, build_eval_model, load_checkpoint
-from ..runtime import select_device, set_global_seeds
+from mlsnake.config.env_config import read_simple_yaml, to_namespace
+from mlsnake.config.train_config import resolve_model_path
+from mlsnake.env import SnakeEnv
+from mlsnake.utils.runtime import select_device, set_global_seeds
+
 from .policy import choose_action
 from .stats import summarize_and_print
 
@@ -19,7 +21,7 @@ def evaluate(
     cfg_path: str,
     model_path: str | None,
     episodes: int,
-    script_file: str,
+    script_file: str | None,
     device_str: str | None = None,
     epsilon: float = 0.0,
     render: bool = False,
@@ -30,7 +32,6 @@ def evaluate(
     """Run model evaluation loop and print summary metrics."""
     cfg_dict = read_simple_yaml(cfg_path)
 
-    # CLI overrides should not mutate original dict by reference.
     cfg_eval = dict(cfg_dict)
     if seed is not None:
         cfg_eval["seed"] = int(seed)
@@ -47,7 +48,7 @@ def evaluate(
     eval_seed = int(seed if seed is not None else getattr(config, "seed", 1))
     set_global_seeds(eval_seed)
 
-    env = build_env(config)
+    env = SnakeEnv(config)
     print(
         f"Eval env created: {env.width}x{env.height}, "
         f"frame_stack={env.frame_stack}, device={device.type}"
@@ -58,6 +59,8 @@ def evaluate(
     if not os.path.isfile(model_path):
         print(f"ERROR: model checkpoint not found: {model_path}")
         sys.exit(1)
+
+    from mlsnake.agents.factory import build_eval_model, load_checkpoint
 
     algo_name = str(algo or cfg_dict.get("algo", "dqn")).lower()
     cfg_eval["algo"] = algo_name
@@ -129,6 +132,8 @@ def evaluate(
 
 
 def _build_parser() -> argparse.ArgumentParser:
+    from mlsnake.config.env_config import DEFAULT_CONFIG_PATH
+
     parser = argparse.ArgumentParser(
         description=(
             "Evaluate a trained Snake DQN policy without further training.\n"
@@ -138,8 +143,8 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--config",
         type=str,
-        default=os.environ.get("SNAKE_CONFIG", "snake_env_config.yaml"),
-        help="Path to YAML config (default: snake_env_config.yaml or $SNAKE_CONFIG).",
+        default=None,
+        help=f"Path to YAML config (default: {DEFAULT_CONFIG_PATH} or $SNAKE_CONFIG).",
     )
     parser.add_argument(
         "--model",
@@ -191,12 +196,17 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def eval_main(argv: list[str] | None = None, *, script_file: str) -> None:
+def eval_main(argv: list[str] | None = None, *, script_file: str | None = None) -> None:
     """CLI wrapper for backward-compatible eval script arguments."""
+    from mlsnake.config.train_config import resolve_train_config_path
+
     parser = _build_parser()
     args = parser.parse_args(argv)
+    cfg_path = args.config
+    if cfg_path is None:
+        cfg_path = resolve_train_config_path([])
     evaluate(
-        cfg_path=args.config,
+        cfg_path=cfg_path,
         model_path=args.model,
         episodes=args.episodes,
         script_file=script_file,

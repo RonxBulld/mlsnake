@@ -44,7 +44,7 @@ def choose_action(
     with torch.no_grad():
         x = torch.as_tensor(obs, device=device).unsqueeze(0)
         if algo == "qrdqn":
-            dist = model(x)  # (1, A, N)
+            dist = model(x)
             q = qrdqn_values(dist, cvar_alpha)
         else:
             q = model(x)

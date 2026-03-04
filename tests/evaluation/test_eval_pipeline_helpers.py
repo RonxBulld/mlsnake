@@ -1,8 +1,8 @@
 import numpy as np
 import torch
 
-from mlsnake.eval_pipeline_impl.policy import choose_action, qrdqn_values
-from mlsnake.eval_pipeline_impl.stats import safe_stats
+from mlsnake.evaluation.policy import choose_action, qrdqn_values
+from mlsnake.evaluation.stats import safe_stats
 
 
 class _DummyActionSpace:
