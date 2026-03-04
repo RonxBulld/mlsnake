@@ -11,19 +11,18 @@ import matplotlib
 import numpy as np
 import torch
 
-# Use Agg backend for server/headless environments.
-if matplotlib.get_backend().lower() != "agg":  # pragma: no cover - backend detection
+if matplotlib.get_backend().lower() != "agg":
     matplotlib.use("Agg", force=True)
 import matplotlib.pyplot as plt
 
 plt.style.use("dark_background")
 
-try:  # pragma: no cover - optional dependency fallback
+try:
     import imageio.v2 as imageio
-except Exception:  # pragma: no cover - imageio absence
+except Exception:
     imageio = None
 
-from xuancesnakeenv import XuanceSnakeEnv
+from mlsnake.env import SnakeEnv
 
 
 class SnakeTrainingVisualizer:
@@ -33,7 +32,7 @@ class SnakeTrainingVisualizer:
         self,
         env_config: Any,
         logger: Any = None,
-        env_class: type[XuanceSnakeEnv] = XuanceSnakeEnv,
+        env_class: type[SnakeEnv] = SnakeEnv,
     ) -> None:
         self.logger = logger
         self.enabled = bool(getattr(env_config, "enable_training_visualizer", False))
@@ -65,14 +64,12 @@ class SnakeTrainingVisualizer:
         self.dpi = int(getattr(env_config, "visualizer_dpi", 110))
 
         self.env_class = env_class
-        self.preview_env: Optional[XuanceSnakeEnv] = None
+        self.preview_env: Optional[SnakeEnv] = None
         if self.enabled:
             os.makedirs(self.save_dir, exist_ok=True)
             self.preview_env = self._build_preview_env(env_config)
 
     def maybe_visualize(self, agent: Any, stats: Dict[str, Any]) -> None:
-        """Conditionally run the preview pipeline."""
-
         if not self.enabled or self.preview_env is None:
             return
         if str(stats.get("event", "")) != "episode_end":
@@ -87,7 +84,7 @@ class SnakeTrainingVisualizer:
 
         try:
             frames = self._run_preview(agent, stats)
-        except Exception as exc:  # pragma: no cover - defensive logging
+        except Exception as exc:
             print(f"[Visualizer] 生成预览失败: {exc}")
             return
 
@@ -103,7 +100,7 @@ class SnakeTrainingVisualizer:
                 pass
             self.preview_env = None
 
-    def _build_preview_env(self, env_config: Any) -> XuanceSnakeEnv:
+    def _build_preview_env(self, env_config: Any) -> SnakeEnv:
         cfg_dict = self._config_to_dict(env_config)
         cfg_dict.update(
             {
@@ -181,6 +178,8 @@ class SnakeTrainingVisualizer:
             if x.ndim == 3:
                 x = x.unsqueeze(0)
             q = net(x)
+            if q.dim() == 3:
+                q = q.mean(dim=-1)
             return int(q.argmax(dim=1).item())
 
     def _compose_dashboard(
@@ -289,7 +288,7 @@ class SnakeTrainingVisualizer:
                     global_step,
                     fps=self.fps,
                 )
-            except Exception:  # pragma: no cover - TB optional
+            except Exception:
                 pass
 
         if self.save_gif and imageio is not None:
@@ -299,7 +298,7 @@ class SnakeTrainingVisualizer:
             try:
                 imageio.mimsave(fname, arr, duration=1.0 / max(1, self.fps))
                 self._prune_old_files()
-            except Exception as exc:  # pragma: no cover - disk errors
+            except Exception as exc:
                 print(f"[Visualizer] GIF 保存失败: {exc}")
 
     def _prune_old_files(self) -> None:

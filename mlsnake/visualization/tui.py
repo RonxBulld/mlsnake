@@ -5,7 +5,7 @@ from __future__ import annotations
 import sys
 from typing import Any, Dict
 
-from xuancesnakeenv import XuanceSnakeEnv
+from mlsnake.env import SnakeEnv
 
 
 class SnakeTUIViewer:
@@ -22,9 +22,7 @@ class SnakeTUIViewer:
             print("[TUIViewer] stdout 不是交互式终端，已自动禁用 TUI 观测器。")
             self.enabled = False
 
-    def maybe_render(self, env: XuanceSnakeEnv, stats: Dict[str, Any]) -> None:
-        """Conditionally render a TUI snapshot based on training stats."""
-
+    def maybe_render(self, env: SnakeEnv, stats: Dict[str, Any]) -> None:
         if not self.enabled:
             return
         if env is None or getattr(env, "state", None) is None:
@@ -46,7 +44,7 @@ class SnakeTUIViewer:
                 self._warned_not_tty = True
             self.enabled = False
 
-    def _render_snapshot(self, env: XuanceSnakeEnv, stats: Dict[str, Any]) -> None:
+    def _render_snapshot(self, env: SnakeEnv, stats: Dict[str, Any]) -> None:
         width = int(getattr(env, "width", 0))
         height = int(getattr(env, "height", 0))
         state = env.state

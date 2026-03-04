@@ -1,4 +1,4 @@
-from analyze_results_impl.stats import (
+from mlsnake.analysis.stats import (
     analyze_early_late_split,
     analyze_trend,
     calculate_statistics,
