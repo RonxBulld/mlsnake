@@ -1,0 +1,149 @@
+# MLSnake 项目指南
+
+## 简介
+
+- 以 Gymnasium + 纯 PyTorch 实现的贪吃蛇强化学习项目。
+- 特性：CHW uint8 观测、PER + Dueling Double DQN、软/硬目标网络、TensorBoard 日志、新近性加权采样、离线曲线。
+- 目标：精简、可复现、易改造，不依赖外部 RL 框架。
+
+## 目录结构
+
+- `mlsnake/core/`：纯游戏逻辑（Point、GameStateTuple、步进辅助），无副作用。
+- `mlsnake/env/`：Gymnasium 环境；使用 `MultiChannelFrameStacker` 输出 CHW 堆叠。
+- `mlsnake/env/wrappers/`：精简版 `MultiChannelFrameStacker`。
+- `mlsnake/agents/`：独立的 PER + Dueling Double DQN 智能体（仅 PyTorch）。
+- `mlsnake/replay/`：基于 SumTree 的优先级回放，含重要性采样与新近性偏置。
+- `mlsnake/models/`：适配 CHW uint8 输入的 Dueling DQN 主干。
+- `mlsnake/utils/logging.py`：轻量 TensorBoard 日志封装（`SummaryWriter`）。
+- `train_snake_dqn.py`：训练入口（薄包装），读取 `configs/snake_env_default.yaml`。
+- `configs/snake_env_default.yaml`：环境/模型/训练/日志的统一配置。
+- `analyze_training_results.py`：训练后分析工具（薄包装）。
+- `tests/`：Pytest 单元测试（环境与回放池）。
+
+## 架构
+
+- **单一主包**：源码集中在 `mlsnake/`，根目录仅保留配置与入口薄包装
+- **领域驱动分层**：按业务划分子包（core/env/models/replay/agents/training/evaluation/analysis/visualization）
+- **依赖方向清晰**：自底向上单向依赖，无环（core → env → models/replay → agents → 编排层 → cli）
+
+```mermaid
+flowchart TD
+    subgraph L7 [第7层 用户入口]
+        cli[cli]
+    end
+    subgraph L6 [第6层 编排]
+        training[training]
+        evaluation[evaluation]
+        analysis[analysis]
+        viz[visualization]
+    end
+    subgraph L5 [第5层]
+        agents[agents]
+    end
+    subgraph L4 [第4层]
+        models[models]
+        replay[replay]
+    end
+    subgraph L3 [第3层]
+        env[env]
+    end
+    subgraph L2 [第2层]
+        core[core]
+    end
+    subgraph L1 [第1层]
+        config[config]
+    end
+    subgraph L0 [基础设施]
+        utils[utils]
+    end
+    cli --> training
+    cli --> evaluation
+    cli --> analysis
+    cli --> viz
+    training --> agents
+    evaluation --> agents
+    viz --> env
+    agents --> models
+    agents --> replay
+    agents --> env
+    models --> env
+    replay --> env
+    env --> core
+    core --> config
+    config --> utils
+```
+
+注：`analysis` 直接依赖 `config` 与 `utils`（路径解析等），图中为简化未画出；`utils` 被各层引用。
+
+## 快速上手
+
+1) 安装依赖：`pip install -r requirements.txt`
+2) 开始训练：`python train_snake_dqn.py` 或 `python -m mlsnake train`
+   - 模型：`models/snake_dqn/snake_dqn.pth`
+   - 曲线：`food_curve.png`、`snake_rewards_final.png`
+3) 打开 TensorBoard：`tensorboard --logdir logs/snake_dqn`
+
+可选：通过环境变量或参数指定自定义配置文件路径（如你在本地复制并修改了配置）：
+
+- 使用环境变量：`SNAKE_CONFIG=path/to/your_config.yaml python3 train_snake_dqn.py`
+- 或者：`python3 train_snake_dqn.py path/to/your_config.yaml`
+
+默认提供且建议使用的唯一配置为：`configs/snake_env_default.yaml`（或根目录 `snake_env_config.yaml` 回退）。
+
+## 配置说明（`configs/snake_env_default.yaml`）
+
+- 通用
+  - `project_name`：运行名前缀。
+  - `logger`：`tensorboard` 或 `none`。
+  - `device`：`cpu` 或 `cuda:0`（若无 CUDA 自动回退 CPU）。
+- 环境
+  - `env_seed`：随机种子（同步到 Python/NumPy/Torch 与环境）。
+  - `max_episode_steps`：单局最大步数。
+  - `frame_stack`：帧堆叠数（C 为 `4 * frame_stack`）。
+  - `render`：人类观察时可开启，训练时建议关闭。
+  - `render_mode`：`human`（pygame）或 `rgb_array`。
+  - `fps`：渲染帧率（仅 human 模式）。
+  - 奖励、模型、训练、PER 等详见配置文件内注释。
+
+## 环境接口
+
+- 观测：CHW uint8，范围 [0,255]，形状 `(4 * frame_stack, H, W)`。
+- 动作：`Discrete(3)` → 0=左转，1=直行，2=右转。
+- 渲染：`human`（pygame 窗口）或 `rgb_array`（返回 numpy 图像）。
+- 统计：`episode_scores_history` 记录“每局吃到食物数”。
+
+## 训练细节
+
+- Dueling DQN：卷积 → MLP 主干 → 价值/优势双头，合成 `Q = V + (A - mean(A))`。
+- 输入缩放：网络内部将 uint8 观测归一化到 [0,1]。
+- Double DQN：在线网选 `argmax_a Q(s', a)`，目标网评估该动作的 Q 值。
+- PER：按比例优先级 + 重要性采样权重；Huber 损失。
+- 目标更新：软更新（`tau`）或周期性硬拷贝（`sync_frequency`）。
+- ε-贪心：`start_greedy` → `end_greedy` 线性衰减，步数由 `decay_step_greedy` 控制。
+- 新近性采样：为每个叶子优先级乘以新旧度因子。
+
+## 日志与可视化
+
+- TensorBoard 标量：`loss/td_loss`、`q/means`、`episode/foods`、`charts/epsilon` 等。
+- 离线 PNG：`food_curve.png`、`snake_rewards_final.png`。
+- 训练后分析：`python analyze_training_results.py logs/snake_dqn` 或 `python -m mlsnake analyze logs/snake_dqn`。
+
+## 测试
+
+- 运行：`pytest -q`
+- 覆盖：环境观测、PER 基本行为、新近性偏置偏好等。
+
+## 容器
+
+- 构建：`docker build -t mlsnake .`
+- 运行：`docker run --rm -it mlsnake`
+
+## 开发者与 AI 协作
+
+本项目使用 `AGENTS.md` 作为 Cursor 等 AI 助手的仓库规则文件，定义项目约束、测试约定与提交规范。修改代码时请参考 `AGENTS.md` 中的 Hard constraints 与 Definition of done。
+
+## 故障排除
+
+- 无 CUDA：自动回退 CPU；可在配置中显式设置 `device: cpu`。
+- 服务器无图形：保持 `render: False`，通过 TensorBoard/PNG 观察训练。
+- 未安装 TensorBoard：日志器自动降级为 NoOp；安装 `pip install tensorboard` 启用。

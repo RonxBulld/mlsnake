@@ -234,6 +234,9 @@ debug/
 # =============================================
 # Project Specific
 # =============================================
+# Local config overrides (do not commit)
+configs/*_local.yaml
+configs/local*.yaml
 examples/output/
 
 # =============================================
