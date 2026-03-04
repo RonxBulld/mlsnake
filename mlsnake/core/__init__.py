@@ -1,4 +1,4 @@
-"""Snake core implementation modules."""
+"""Snake core game logic (zero external deps)."""
 
 from .gameplay import (
     check_collision,

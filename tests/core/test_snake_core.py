@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from snake_core import (
+from mlsnake.core import (
     Point,
     GameStateTuple,
     snake_game_step,
