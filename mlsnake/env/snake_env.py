@@ -6,9 +6,8 @@ import numpy as np
 import gymnasium as gym
 from gymnasium.spaces import Box, Discrete
 
-from frame_stacking import MultiChannelFrameStacker
-from schedules import Schedule, constant_schedule
-from snake_core import (
+from mlsnake.config.schedules import Schedule, constant_schedule
+from mlsnake.core import (
     GameStateTuple,
     create_initial_state,
     generate_random_food,
@@ -16,12 +15,13 @@ from snake_core import (
     snake_game_step,
     state_to_grid,
 )
+from mlsnake.env.wrappers.frame_stacking import MultiChannelFrameStacker
 
 from .render_mixin import SnakeRenderMixin
 from .stats_mixin import SnakeStatsMixin
 
 
-class XuanceSnakeEnv(SnakeStatsMixin, SnakeRenderMixin, gym.Env):
+class SnakeEnv(SnakeStatsMixin, SnakeRenderMixin, gym.Env):
     """Gymnasium-compatible Snake environment (without Xuance dependency)."""
 
     ACTION_MAP = {0: "left", 1: "straight", 2: "right"}

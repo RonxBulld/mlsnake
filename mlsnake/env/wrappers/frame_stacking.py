@@ -44,4 +44,3 @@ class MultiChannelFrameStacker:
             while len(self.frames) < self.stack_size:
                 self.frames.appendleft(self.frames[0].copy())
         return np.concatenate(list(self.frames), axis=0)
-

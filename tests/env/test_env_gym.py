@@ -1,7 +1,7 @@
 import numpy as np
 from argparse import Namespace
 
-from xuancesnakeenv import XuanceSnakeEnv
+from mlsnake.env import XuanceSnakeEnv
 
 
 def test_reset_and_step_shapes():
