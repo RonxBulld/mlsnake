@@ -11,4 +11,4 @@ RUN pip install --no-cache-dir -r requirements-dev.txt
 
 COPY . .
 
-CMD ["python", "train_snake_dqn.py"]
+CMD ["python", "-m", "mlsnake", "train"]
