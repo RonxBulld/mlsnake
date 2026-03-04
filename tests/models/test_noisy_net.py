@@ -1,6 +1,6 @@
 import torch
 
-from dqn_models import DuelingQRDQN, NoisyLinear
+from mlsnake.models import DuelingQRDQN, NoisyLinear
 
 
 def test_noisy_linear_allows_multiple_forwards_before_backward() -> None:

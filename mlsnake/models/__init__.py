@@ -1,4 +1,4 @@
-"""Implementation package for DQN model components."""
+"""DQN/QR-DQN neural network models."""
 
 from .dueling import DuelingDQN, DuelingQRDQN
 from .mlp import make_mlp
