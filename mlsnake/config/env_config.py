@@ -1,11 +1,14 @@
-"""Config and path utilities shared by training/evaluation pipelines."""
+"""Environment and YAML config parsing."""
 
 from __future__ import annotations
 
 import ast
-import os
 from argparse import Namespace
 from typing import Any, Dict, Mapping
+
+
+DEFAULT_CONFIG_PATH = "configs/snake_env_default.yaml"
+FALLBACK_CONFIG_PATH = "snake_env_config.yaml"
 
 
 def read_simple_yaml(path: str) -> Dict[str, Any]:
@@ -65,38 +68,3 @@ def to_namespace(config: Mapping[str, Any]) -> Namespace:
     """Convert dict-like config to argparse Namespace for compatibility."""
 
     return Namespace(**dict(config))
-
-
-def resolve_train_config_path(argv: list[str]) -> str:
-    """Resolve training config path using CLI override, then env, then default.
-
-    Backward-compatible behavior: only use argv[1] if it is an existing file.
-    """
-
-    cfg_path = os.environ.get("SNAKE_CONFIG", "snake_env_config.yaml")
-    if len(argv) > 1 and os.path.isfile(argv[1]):
-        cfg_path = argv[1]
-    return cfg_path
-
-
-def resolve_script_path(script_file: str, path_value: str) -> str:
-    """Resolve relative paths against the script location for stable outputs."""
-
-    script_dir = os.path.dirname(os.path.abspath(script_file))
-    if os.path.isabs(path_value):
-        return path_value
-    return os.path.abspath(os.path.join(script_dir, path_value))
-
-
-def resolve_model_path(config: Mapping[str, Any], script_file: str) -> str:
-    """Derive ``model_dir/snake_dqn.pth`` from config, relative to script file."""
-
-    raw_model_dir = str(config.get("model_dir", "./models/snake_dqn/"))
-    model_dir = resolve_script_path(script_file, raw_model_dir)
-    return os.path.join(model_dir, "snake_dqn.pth")
-
-
-def default_food_curve_path(script_file: str) -> str:
-    """Provide a stable default path for training food-curve PNG."""
-
-    return resolve_script_path(script_file, "food_curve.png")

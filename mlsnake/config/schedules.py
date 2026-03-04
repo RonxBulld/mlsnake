@@ -93,4 +93,3 @@ __all__ = [
     "linear_schedule",
     "three_phase_linear_schedule",
 ]
-
