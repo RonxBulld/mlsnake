@@ -1,6 +1,6 @@
 import numpy as np
 
-from replay_buffer import PrioritizedReplayBuffer, Transition
+from mlsnake.replay import PrioritizedReplayBuffer, Transition
 
 
 def test_per_add_sample_update():

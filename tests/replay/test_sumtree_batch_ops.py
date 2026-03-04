@@ -1,6 +1,6 @@
 import numpy as np
 
-from replay_buffer import SumTree
+from mlsnake.replay import SumTree
 
 
 def test_sumtree_get_prefix_indices_matches_scalar():
