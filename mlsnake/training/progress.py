@@ -215,6 +215,7 @@ class TrainProgressReporter:
         logger: Any,
         visualizer: Any,
         tui_viewer: Any,
+        tui_live: Any = None,
         use_console_progress: bool,
         episode_log_interval: int,
     ) -> None:
@@ -223,15 +224,20 @@ class TrainProgressReporter:
         self.logger = logger
         self.visualizer = visualizer
         self.tui_viewer = tui_viewer
+        self.tui_live = tui_live
         self.use_console_progress = bool(use_console_progress)
         self.window = EpisodeWindowAggregator(interval=episode_log_interval, logger=logger)
 
     def __call__(self, stats: dict[str, Any]) -> None:
         event = str(stats.get("event", ""))
 
-        if self.tui_viewer is not None and getattr(self.tui_viewer, "enabled", False):
+        if (
+            self.tui_viewer is not None
+            and getattr(self.tui_viewer, "enabled", False)
+            and self.tui_live is not None
+        ):
             try:
-                self.tui_viewer.maybe_render(self.env, stats)
+                self.tui_viewer.maybe_render(self.env, stats, live=self.tui_live)
             except Exception:
                 pass
 

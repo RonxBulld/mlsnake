@@ -15,6 +15,9 @@ dependencies = [
     "imageio>=2.31.0",
 ]
 
+[project.optional-dependencies]
+tui = ["rich>=13.0.0"]
+
 [project.scripts]
 mlsnake = "mlsnake.cli.main:main"
 

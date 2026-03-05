@@ -45,18 +45,48 @@ def run_training(cfg_path: str, *, script_file: str | None = None) -> None:
     progress_interval = int(
         getattr(config, "progress_interval_steps", max(1000, total_steps // 100))
     )
-    reporter = TrainProgressReporter(
-        env=env,
-        agent=agent,
-        logger=logger,
-        visualizer=visualizer,
-        tui_viewer=tui_viewer,
-        use_console_progress=bool(getattr(config, "console_progress", True)),
-        episode_log_interval=int(getattr(config, "episode_log_interval", 100)),
-    )
 
-    agent.train(total_steps, progress_callback=reporter, progress_interval=progress_interval)
-    reporter.finalize()
+    if tui_viewer is not None and getattr(tui_viewer, "enabled", False):
+        from rich.console import Console
+        from rich.live import Live
+        from rich.text import Text
+
+        console = Console()
+        initial = Text("Waiting for first step...", style="dim")
+        with Live(initial, console=console, refresh_per_second=4) as live:
+            reporter = TrainProgressReporter(
+                env=env,
+                agent=agent,
+                logger=logger,
+                visualizer=visualizer,
+                tui_viewer=tui_viewer,
+                tui_live=live,
+                use_console_progress=bool(getattr(config, "console_progress", True)),
+                episode_log_interval=int(getattr(config, "episode_log_interval", 100)),
+            )
+            agent.train(
+                total_steps,
+                progress_callback=reporter,
+                progress_interval=progress_interval,
+            )
+            reporter.finalize()
+    else:
+        reporter = TrainProgressReporter(
+            env=env,
+            agent=agent,
+            logger=logger,
+            visualizer=visualizer,
+            tui_viewer=tui_viewer,
+            tui_live=None,
+            use_console_progress=bool(getattr(config, "console_progress", True)),
+            episode_log_interval=int(getattr(config, "episode_log_interval", 100)),
+        )
+        agent.train(
+            total_steps,
+            progress_callback=reporter,
+            progress_interval=progress_interval,
+        )
+        reporter.finalize()
 
     save_model(agent, cfg_dict, script_file)
     plot_final_curves(env, script_file=script_file, num_envs=num_envs, plot_path=plot_path)
