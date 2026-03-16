@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import ast
-from argparse import Namespace
 from typing import Any, Dict, Mapping
+
+from .schema import SnakeConfig
+from .validator import ensure_valid_config
 
 
 DEFAULT_CONFIG_PATH = "configs/snake_env_default.yaml"
@@ -64,7 +66,25 @@ def _parse_scalar_or_list(raw: str) -> Any:
         return raw
 
 
-def to_namespace(config: Mapping[str, Any]) -> Namespace:
-    """Convert dict-like config to argparse Namespace for compatibility."""
+def parse_config(config: Mapping[str, Any] | SnakeConfig | Any) -> SnakeConfig:
+    """Validate and convert config input into the typed config contract."""
 
-    return Namespace(**dict(config))
+    if isinstance(config, SnakeConfig):
+        return config
+
+    raw: Mapping[str, Any]
+    if isinstance(config, Mapping):
+        raw = config
+    elif hasattr(config, "__dict__"):
+        raw = dict(config.__dict__)
+    else:
+        raise TypeError("config must be a mapping, typed config, or object with __dict__")
+
+    ensure_valid_config(raw)
+    return SnakeConfig.from_mapping(raw)
+
+
+def load_config(path: str) -> SnakeConfig:
+    """Read, validate, and type a flat project config file."""
+
+    return parse_config(read_simple_yaml(path))

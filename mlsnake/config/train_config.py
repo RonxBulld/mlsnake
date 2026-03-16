@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import os
-from typing import Mapping
 
 from .env_config import DEFAULT_CONFIG_PATH, FALLBACK_CONFIG_PATH
+from .schema import SnakeConfig
 
 
 def resolve_train_config_path(argv: list[str]) -> str:
@@ -61,9 +61,9 @@ def resolve_script_path(script_file: str | None, path_value: str) -> str:
     return os.path.abspath(path_value)
 
 
-def resolve_model_path(config: Mapping, script_file: str | None) -> str:
+def resolve_model_path(config: SnakeConfig, script_file: str | None) -> str:
     """Derive model_dir/snake_dqn.pth from config."""
-    raw_model_dir = str(config.get("model_dir", "./models/snake_dqn/"))
+    raw_model_dir = str(config.paths.model_dir)
     model_dir = resolve_script_path(script_file, raw_model_dir)
     return os.path.join(model_dir, "snake_dqn.pth")
 
