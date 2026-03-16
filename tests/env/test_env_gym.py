@@ -1,13 +1,13 @@
 import numpy as np
 from argparse import Namespace
 
-from mlsnake.env import XuanceSnakeEnv
+from mlsnake.env import SnakeEnvSettings, XuanceSnakeEnv
 
 
 def test_reset_and_step_shapes():
     cfg = Namespace(width=10, height=10, frame_stack=4, max_episode_steps=50,
                     render=False, render_mode='rgb_array', env_seed=123)
-    env = XuanceSnakeEnv(cfg)
+    env = XuanceSnakeEnv(SnakeEnvSettings.from_sources(cfg))
     obs, info = env.reset()
     assert isinstance(info, dict)
     assert obs.dtype == np.uint8
@@ -19,4 +19,3 @@ def test_reset_and_step_shapes():
     assert isinstance(r, (float, int))
     assert isinstance(term, (bool, np.bool_))
     assert isinstance(trunc, (bool, np.bool_))
-

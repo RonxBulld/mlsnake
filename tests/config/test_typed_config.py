@@ -1,0 +1,137 @@
+"""Tests for typed config loading and flat-key compatibility."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from mlsnake.config import SnakeConfig, load_config, parse_config, resolve_model_path
+
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _valid_flat_config() -> dict[str, object]:
+    """Provide the minimal valid flat config used by typed-config tests."""
+
+    return {
+        "project_name": "typed-demo",
+        "device": "cpu",
+        "seed": 7,
+        "env_seed": 11,
+        "frame_stack": 4,
+        "buffer_size": 512,
+        "batch_size": 64,
+        "start_training": 128,
+        "learning_rate": 0.001,
+        "gamma": 0.99,
+        "start_greedy": 1.0,
+        "end_greedy": 0.1,
+        "use_potential_shaping": True,
+        "shape_anneal_duration_steps": 100,
+        "food_speed_bonus_c": 0.0,
+        "speed_anneal_duration_steps": 100,
+        "PER_alpha": 0.6,
+        "PER_beta0": 0.4,
+        "target_update_type": "soft",
+        "target_tau": 0.01,
+        "filters": [16, 32, 64],
+        "fc_hidden_sizes": [128, 64],
+        "num_envs": 4,
+        "tui_enable": True,
+        "visualizer_keep_last": 3,
+        "log_dir": "./logs/demo/",
+    }
+
+
+def test_parse_config_returns_sectioned_contract() -> None:
+    config = parse_config(_valid_flat_config())
+
+    assert isinstance(config, SnakeConfig)
+    assert config.runtime.project_name == "typed-demo"
+    assert config.env.frame_stack == 4
+    assert config.agent.filters == (16, 32, 64)
+    assert config.agent.fc_hidden_sizes == (128, 64)
+    assert config.vector.num_envs == 4
+    assert config.agent.per_alpha == pytest.approx(0.6)
+    assert config.paths.log_dir == "./logs/demo/"
+
+
+def test_load_config_returns_sectioned_contract_for_yaml_file(tmp_path) -> None:
+    cfg = tmp_path / "typed.yaml"
+    cfg.write_text(
+        "\n".join(
+            [
+                "seed: 9",
+                "env_seed: 5",
+                "frame_stack: 4",
+                "buffer_size: 256",
+                "batch_size: 32",
+                "start_training: 64",
+                "learning_rate: 0.001",
+                "gamma: 0.99",
+                "start_greedy: 1.0",
+                "end_greedy: 0.05",
+                "use_potential_shaping: true",
+                "shape_anneal_duration_steps: 100",
+                "food_speed_bonus_c: 0.0",
+                "speed_anneal_duration_steps: 100",
+                "PER_alpha: 0.6",
+                "PER_beta0: 0.4",
+                "target_update_type: \"soft\"",
+                "target_tau: 0.01",
+                "filters: [8, 16, 32]",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    config = load_config(str(cfg))
+
+    assert isinstance(config, SnakeConfig)
+    assert config.agent.filters == (8, 16, 32)
+    assert config.runtime.seed == 9
+
+
+def test_with_overrides_revalidates_updates() -> None:
+    config = parse_config(_valid_flat_config())
+
+    updated = config.with_overrides(
+        render=True,
+        food_curve_path="/tmp/typed-food-curve.png",
+        num_envs=8,
+    )
+
+    assert updated.env.render is True
+    assert updated.env.food_curve_path == "/tmp/typed-food-curve.png"
+    assert updated.vector.num_envs == 8
+
+    with pytest.raises(ValueError, match="frame_stack"):
+        config.with_overrides(frame_stack=0)
+
+
+@pytest.mark.parametrize(
+    "config_name, expected_frame_stack",
+    [
+        ("configs/snake_env_default.yaml", 4),
+        ("snake_env_config.yaml", 8),
+    ],
+)
+def test_checked_in_configs_load_as_typed_contracts(
+    config_name: str,
+    expected_frame_stack: int,
+) -> None:
+    config = load_config(str(REPO_ROOT / config_name))
+
+    assert isinstance(config, SnakeConfig)
+    assert config.env.frame_stack == expected_frame_stack
+    assert config.agent.filters
+    assert config.paths.model_dir
+
+
+def test_resolve_model_path_accepts_typed_config() -> None:
+    config = load_config(str(REPO_ROOT / "configs" / "snake_env_default.yaml"))
+    model_path = resolve_model_path(config, script_file=None)
+
+    assert model_path.endswith("/models/snake_dqn/snake_dqn.pth")
