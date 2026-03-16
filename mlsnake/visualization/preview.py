@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 from collections import deque
-from types import SimpleNamespace
 from typing import Any, Deque, Dict, Optional
 
 import matplotlib
@@ -22,7 +21,8 @@ try:
 except Exception:
     imageio = None
 
-from mlsnake.env import SnakeEnv
+from mlsnake.config.schema import SnakeConfig
+from mlsnake.env import SnakeEnv, SnakeEnvSettings
 
 
 class SnakeTrainingVisualizer:
@@ -30,38 +30,38 @@ class SnakeTrainingVisualizer:
 
     def __init__(
         self,
-        env_config: Any,
+        env_config: SnakeConfig,
         logger: Any = None,
         env_class: type[SnakeEnv] = SnakeEnv,
     ) -> None:
+        self.config = env_config
+        visualizer_cfg = self.config.visualizer
+        env_cfg = self.config.env
+
         self.logger = logger
-        self.enabled = bool(getattr(env_config, "enable_training_visualizer", False))
-        self.interval = int(getattr(env_config, "visualizer_interval_episodes", 200))
-        self.max_preview_steps = int(getattr(env_config, "visualizer_max_steps", 180))
+        self.enabled = bool(visualizer_cfg.enable_training_visualizer)
+        self.interval = int(visualizer_cfg.visualizer_interval_episodes)
+        self.max_preview_steps = int(visualizer_cfg.visualizer_max_steps)
         self.preview_seed = int(
-            getattr(
-                env_config,
-                "visualizer_eval_seed",
-                getattr(env_config, "env_seed", getattr(env_config, "seed", 1)) + 901,
-            )
+            visualizer_cfg.visualizer_eval_seed
+            if visualizer_cfg.visualizer_eval_seed is not None
+            else int(env_cfg.env_seed) + 901
         )
-        self.fps = int(getattr(env_config, "visualizer_fps", 12))
-        self.save_dir = os.path.abspath(
-            getattr(env_config, "visualizer_output_dir", "./logs/snake_dqn/previews/")
-        )
-        self.keep_last = int(getattr(env_config, "visualizer_keep_last", 5))
-        self.history_size = int(getattr(env_config, "visualizer_history_size", 120))
+        self.fps = int(visualizer_cfg.visualizer_fps)
+        self.save_dir = os.path.abspath(visualizer_cfg.visualizer_output_dir)
+        self.keep_last = int(visualizer_cfg.visualizer_keep_last)
+        self.history_size = int(visualizer_cfg.visualizer_history_size)
         self.history: Deque[Dict[str, Any]] = deque(maxlen=max(4, self.history_size))
-        self.save_gif = bool(getattr(env_config, "visualizer_save_gif", True))
+        self.save_gif = bool(visualizer_cfg.visualizer_save_gif)
         if self.save_gif and imageio is None:
             print("[Visualizer] imageio 未安装，GIF 保存已禁用。")
             self.save_gif = False
-        self.log_to_tensorboard = bool(getattr(env_config, "visualizer_log_to_tensorboard", True))
+        self.log_to_tensorboard = bool(visualizer_cfg.visualizer_log_to_tensorboard)
         self.figsize = (
-            float(getattr(env_config, "visualizer_fig_width", 11.0)),
-            float(getattr(env_config, "visualizer_fig_height", 6.0)),
+            float(visualizer_cfg.visualizer_fig_width),
+            float(visualizer_cfg.visualizer_fig_height),
         )
-        self.dpi = int(getattr(env_config, "visualizer_dpi", 110))
+        self.dpi = int(visualizer_cfg.visualizer_dpi)
 
         self.env_class = env_class
         self.preview_env: Optional[SnakeEnv] = None
@@ -101,28 +101,16 @@ class SnakeTrainingVisualizer:
             self.preview_env = None
 
     def _build_preview_env(self, env_config: Any) -> SnakeEnv:
-        cfg_dict = self._config_to_dict(env_config)
-        cfg_dict.update(
-            {
-                "render": False,
-                "render_mode": "rgb_array",
-                "auto_plot_food_curve": False,
-                "num_envs": 1,
-                "env_seed": self.preview_seed,
-            }
+        config = env_config.with_overrides(
+            render=False,
+            render_mode="rgb_array",
+            auto_plot_food_curve=False,
+            num_envs=1,
+            env_seed=self.preview_seed,
         )
-        namespace = SimpleNamespace(**cfg_dict)
-        env = self.env_class(namespace)
+        env = self.env_class(SnakeEnvSettings.from_sources(config.env, config.reward))
         env.render_mode = "rgb_array"
         return env
-
-    @staticmethod
-    def _config_to_dict(config: Any) -> Dict[str, Any]:
-        if isinstance(config, dict):
-            return dict(config)
-        if hasattr(config, "__dict__"):
-            return dict(config.__dict__)
-        raise TypeError("env_config 必须是 dict 或具有 __dict__ 的对象")
 
     def _update_history(self, stats: Dict[str, Any]) -> None:
         entry = {
@@ -241,7 +229,12 @@ class SnakeTrainingVisualizer:
 
         fig.canvas.draw()
         width, height = fig.canvas.get_width_height()
-        image = np.frombuffer(fig.canvas.tostring_rgb(), dtype=np.uint8)
+        try:
+            buf = fig.canvas.tostring_rgb()
+        except AttributeError:
+            buf = np.asarray(fig.canvas.buffer_rgba())
+            buf = buf.reshape(height, width, 4)[:, :, :3].tobytes()
+        image = np.frombuffer(buf, dtype=np.uint8)
         image = image.reshape(height, width, 3)
         plt.close(fig)
         return image

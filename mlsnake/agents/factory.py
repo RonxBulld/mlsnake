@@ -1,72 +1,118 @@
-"""Factories for env/agent/model construction."""
+"""Factories for algorithm/model construction."""
 
 from __future__ import annotations
 
-from argparse import Namespace
-from typing import Any, Dict
+from typing import Any, Mapping
 
 import torch
 
-from mlsnake.env import SnakeEnv
+from mlsnake.config.schema import SnakeConfig
 from mlsnake.models import DuelingDQN, DuelingQRDQN
 
 from .dqn_agent import SnakePerDuelingDDQNAgent
 from .qrdqn_agent import SnakePerQRDQNAgent
 
 
-def build_env(config: Namespace) -> SnakeEnv:
-    """Build Gymnasium-compatible Snake environment."""
+def _resolve_specs(
+    *,
+    env: Any | None,
+    obs_shape: tuple[int, int, int] | None,
+    n_actions: int | None,
+) -> tuple[tuple[int, int, int], int]:
+    """Accept either an env instance or explicit observation/action specs."""
 
-    return SnakeEnv(config)
+    if env is not None:
+        if obs_shape is None:
+            obs_shape = tuple(int(v) for v in env.observation_space.shape)
+        if n_actions is None:
+            n_actions = int(env.action_space.n)
+    if obs_shape is None or n_actions is None:
+        raise TypeError("Must provide env or both obs_shape and n_actions.")
+    return tuple(int(v) for v in obs_shape), int(n_actions)
 
 
-def create_agent(config_dict: Dict[str, Any], env: SnakeEnv, logger: Any) -> Any:
+def create_agent(
+    config_dict: SnakeConfig,
+    *,
+    env: Any | None = None,
+    obs_shape: tuple[int, int, int] | None = None,
+    n_actions: int | None = None,
+    logger: Any,
+) -> Any:
     """Build DQN-family agent based on ``algo`` config key."""
 
-    algo = str(config_dict.get("algo", "dqn")).lower()
+    config = config_dict
+    resolved_shape, resolved_actions = _resolve_specs(
+        env=env,
+        obs_shape=obs_shape,
+        n_actions=n_actions,
+    )
+    algo = str(config.agent.algo).lower()
     if algo == "qrdqn":
-        return SnakePerQRDQNAgent(config=config_dict, env=env, logger=logger)
-    return SnakePerDuelingDDQNAgent(config=config_dict, env=env, logger=logger)
+        return SnakePerQRDQNAgent(
+            config=config,
+            obs_shape=resolved_shape,
+            n_actions=resolved_actions,
+            logger=logger,
+        )
+    return SnakePerDuelingDDQNAgent(
+        config=config,
+        obs_shape=resolved_shape,
+        n_actions=resolved_actions,
+        logger=logger,
+    )
 
 
 build_agent = create_agent  # backward-compatible alias
 
 
-def build_eval_model(config: Dict[str, Any], env: SnakeEnv, device: torch.device) -> torch.nn.Module:
+def build_eval_model(
+    config: SnakeConfig,
+    *,
+    env: Any | None = None,
+    obs_shape: tuple[int, int, int] | None = None,
+    n_actions: int | None = None,
+    device: torch.device,
+) -> torch.nn.Module:
     """Construct evaluation model that mirrors training architecture."""
 
-    algo = str(config.get("algo", "dqn")).lower()
-    c, h, w = env.observation_space.shape
-    n_actions = int(env.action_space.n)
+    agent_cfg = config.agent
+    resolved_shape, resolved_actions = _resolve_specs(
+        env=env,
+        obs_shape=obs_shape,
+        n_actions=n_actions,
+    )
+    algo = str(agent_cfg.algo).lower()
+    c, h, w = resolved_shape
 
     if algo == "qrdqn":
-        num_quantiles = int(config.get("num_quantiles", 51))
+        num_quantiles = int(agent_cfg.num_quantiles)
         if num_quantiles <= 0:
             num_quantiles = 51
         model: torch.nn.Module = DuelingQRDQN(
             in_shape=(c, h, w),
-            n_actions=n_actions,
+            n_actions=resolved_actions,
             num_quantiles=num_quantiles,
-            kernels=config.get("kernels", (3, 3, 3)),
-            strides=config.get("strides", (1, 1, 2)),
-            filters=config.get("filters", (8, 16, 32)),
-            fc_hidden=config.get("fc_hidden_sizes", (32, 16)),
-            activation=config.get("activation", "relu"),
-            use_noisy=bool(config.get("use_noisy", False)),
-            noisy_std_init=float(config.get("noisy_std_init", 0.5)),
+            kernels=agent_cfg.kernels,
+            strides=agent_cfg.strides,
+            filters=agent_cfg.filters,
+            fc_hidden=agent_cfg.fc_hidden_sizes,
+            activation=agent_cfg.activation,
+            use_noisy=bool(agent_cfg.use_noisy),
+            noisy_std_init=float(agent_cfg.noisy_std_init),
         ).to(device)
         return model
 
     model = DuelingDQN(
         in_shape=(c, h, w),
-        n_actions=n_actions,
-        kernels=config.get("kernels", (3, 3, 3)),
-        strides=config.get("strides", (1, 1, 2)),
-        filters=config.get("filters", (8, 16, 32)),
-        fc_hidden=config.get("fc_hidden_sizes", (32, 16)),
-        activation=config.get("activation", "relu"),
-        use_noisy=bool(config.get("use_noisy", False)),
-        noisy_std_init=float(config.get("noisy_std_init", 0.5)),
+        n_actions=resolved_actions,
+        kernels=agent_cfg.kernels,
+        strides=agent_cfg.strides,
+        filters=agent_cfg.filters,
+        fc_hidden=agent_cfg.fc_hidden_sizes,
+        activation=agent_cfg.activation,
+        use_noisy=bool(agent_cfg.use_noisy),
+        noisy_std_init=float(agent_cfg.noisy_std_init),
     ).to(device)
     return model
 

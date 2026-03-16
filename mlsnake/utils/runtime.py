@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import random
-from typing import Any
+from typing import TYPE_CHECKING
 
 import numpy as np
 import torch
+
+if TYPE_CHECKING:
+    from mlsnake.config.schema import RuntimeConfig
 
 
 def set_global_seeds(seed: int) -> int:
@@ -26,10 +29,10 @@ def set_global_seeds(seed: int) -> int:
     return normalized
 
 
-def configure_torch_threads(config: Any) -> None:
+def configure_torch_threads(config: "RuntimeConfig") -> None:
     """Optionally apply ``torch_num_threads`` from config."""
 
-    tnt = getattr(config, "torch_num_threads", None)
+    tnt = config.torch_num_threads
     if tnt is None:
         return
 

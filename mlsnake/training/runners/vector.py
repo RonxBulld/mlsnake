@@ -1,13 +1,14 @@
-"""Vectorized env training loop for Snake DQN agents."""
+"""Vectorized env training loop for DQN-family agents."""
 
 from __future__ import annotations
 
 import time
-from typing import Any, Callable, Dict, Optional
+from typing import Any
 
 import numpy as np
 
-from mlsnake.training.progress import _DqnTrainProgressMixin
+from mlsnake.env import SnakeEnvSettings
+from mlsnake.training.progress import emit_episode_end_progress, emit_step_progress
 from mlsnake.training.runners.nstep import _NStepAdder, _StepItem
 from mlsnake.training.runners.vector_info import (
     _extract_ate_food,
@@ -16,75 +17,78 @@ from mlsnake.training.runners.vector_info import (
 )
 
 
-class _DqnTrainVectorEnvMixin(_DqnTrainProgressMixin):
-    """Mixin that provides the vector-environment training loop."""
+def train_vector_env(
+    agent: Any,
+    env: Any,
+    total_env_steps: int,
+    *,
+    num_envs: int,
+    backend: str,
+    shared_memory: bool,
+    progress_callback: Any,
+    progress_interval: int,
+) -> None:
+    """Run the vector-environment training loop for an algorithm instance."""
 
-    def _train_vector_env(
-        self,
-        total_env_steps: int,
-        num_envs: int,
-        backend: str,
-        shared_memory: bool,
-        progress_callback: Optional[Callable[[Dict[str, Any]], None]],
-        progress_interval: int,
-    ) -> None:
-        from argparse import Namespace
-        from gymnasium.vector import AsyncVectorEnv, SyncVectorEnv
+    from gymnasium.vector import AsyncVectorEnv, SyncVectorEnv
 
-        time_limit_is_terminal = bool(getattr(self.config, "time_limit_is_terminal", True))
+    time_limit_is_terminal = bool(agent.config.env.time_limit_is_terminal)
 
-        base_seed = int(getattr(self.config, "env_seed", getattr(self.config, "seed", 1)))
-        cfg_dict = dict(self.config.__dict__) if hasattr(self.config, "__dict__") else {}
-        cfg_dict.update({"render": False, "auto_plot_food_curve": False})
+    base_seed = int(agent.config.env.env_seed)
+    base_config = agent.config.with_overrides(
+        render=False,
+        auto_plot_food_curve=False,
+    )
 
-        def make_env(i: int):
-            def _thunk():
-                cfg = Namespace(**cfg_dict)
-                cfg.env_seed = int(base_seed + i)
-                return self.env.__class__(cfg)
+    def make_env(i: int):
+        def _thunk():
+            env_config = base_config.with_overrides(env_seed=int(base_seed + i))
+            env_settings = SnakeEnvSettings.from_sources(env_config.env, env_config.reward)
+            return env.__class__(env_settings)
 
-            return _thunk
+        return _thunk
 
-        env_fns = [make_env(i) for i in range(int(num_envs))]
-        if str(backend).lower() == "sync":
+    env_fns = [make_env(i) for i in range(int(num_envs))]
+    if str(backend).lower() == "sync":
+        venv = SyncVectorEnv(env_fns)
+    else:
+        try:
+            venv = AsyncVectorEnv(env_fns, shared_memory=bool(shared_memory))
+        except (PermissionError, OSError) as exc:
+            print(
+                f"[train_vector_env] AsyncVectorEnv init failed "
+                f"({type(exc).__name__}: {exc}); falling back to SyncVectorEnv."
+            )
             venv = SyncVectorEnv(env_fns)
-        else:
-            try:
-                venv = AsyncVectorEnv(env_fns, shared_memory=bool(shared_memory))
-            except (PermissionError, OSError) as e:
-                print(
-                    f"[SnakePerDuelingDDQNAgent] AsyncVectorEnv init failed "
-                    f"({type(e).__name__}: {e}); falling back to SyncVectorEnv."
-                )
-                venv = SyncVectorEnv(env_fns)
 
-        obs, _infos = venv.reset()
-        n_envs = int(num_envs)
+    obs, _infos = venv.reset()
+    n_envs = int(num_envs)
 
-        ep_rewards = np.zeros((n_envs,), dtype=np.float32)
-        ep_lengths = np.zeros((n_envs,), dtype=np.int64)
-        ep_foods = np.zeros((n_envs,), dtype=np.int32)
-        nstep_adders = [_NStepAdder(n_step=int(getattr(self, "n_step", 1)), gamma=float(self.gamma)) for _ in range(n_envs)]
+    ep_rewards = np.zeros((n_envs,), dtype=np.float32)
+    ep_lengths = np.zeros((n_envs,), dtype=np.int64)
+    ep_foods = np.zeros((n_envs,), dtype=np.int32)
+    nstep_adders = [_NStepAdder(n_step=int(agent.n_step), gamma=float(agent.gamma)) for _ in range(n_envs)]
 
-        start_t = time.perf_counter()
-        n_actions = int(self.env.action_space.n)
+    start_t = time.perf_counter()
+    n_actions = int(agent.n_actions)
 
-        def _act_batch(obs_batch: np.ndarray) -> np.ndarray:
-            eps = float(self._epsilon())
-            n = int(obs_batch.shape[0])
-            rnd = np.random.rand(n)
-            random_acts = np.random.randint(0, n_actions, size=n, dtype=np.int64)
-            if bool(np.all(rnd < eps)):
-                return random_acts
-            q = self._q_values_batch(obs_batch)
-            greedy = q.argmax(dim=1).detach().cpu().numpy().astype(np.int64)
-            out = greedy
-            if bool(np.any(rnd < eps)):
-                out = out.copy()
-                out[rnd < eps] = random_acts[rnd < eps]
-            return out
+    def _act_batch(obs_batch: np.ndarray) -> np.ndarray:
+        eps = float(agent._epsilon())
+        batch_size = int(obs_batch.shape[0])
+        rnd = np.random.rand(batch_size)
+        random_acts = np.random.randint(0, n_actions, size=batch_size, dtype=np.int64)
+        if bool(np.all(rnd < eps)):
+            return random_acts
+        q = agent._q_values_batch(obs_batch)
+        greedy = q.argmax(dim=1).detach().cpu().numpy().astype(np.int64)
+        out = greedy
+        if bool(np.any(rnd < eps)):
+            out = out.copy()
+            out[rnd < eps] = random_acts[rnd < eps]
+        return out
 
-        while int(self.global_step) < int(total_env_steps):
+    try:
+        while int(agent.global_step) < int(total_env_steps):
             actions = _act_batch(obs)
             next_obs, rewards, terms, truncs, infos = venv.step(actions)
 
@@ -107,7 +111,7 @@ class _DqnTrainVectorEnvMixin(_DqnTrainProgressMixin):
                 if bool(episode_ends[i]):
                     end_reason = _extract_end_reason(infos, i)
                     shaped_reward = float(
-                        self._apply_episode_end_shaping(
+                        agent._apply_episode_end_shaping(
                             base_reward,
                             ep_len=int(ep_lengths[i]),
                             foods_this_ep=int(ep_foods[i]),
@@ -118,8 +122,14 @@ class _DqnTrainVectorEnvMixin(_DqnTrainProgressMixin):
                     ep_rewards[i] += float(shaped_reward - base_reward)
 
                 next_obs_for_buffer = next_obs[i]
-                if (not time_limit_is_terminal) and bool(episode_ends[i]) and (not bool(terminals[i])) and bool(truncs[i]):
-                    next_obs_for_buffer = _extract_final_observation(infos, i, next_obs_for_buffer)
+                if (not time_limit_is_terminal) and bool(episode_ends[i]) and (
+                    not bool(terminals[i])
+                ) and bool(truncs[i]):
+                    next_obs_for_buffer = _extract_final_observation(
+                        infos,
+                        i,
+                        next_obs_for_buffer,
+                    )
 
                 for tr in nstep_adders[i].push(
                     _StepItem(
@@ -130,25 +140,28 @@ class _DqnTrainVectorEnvMixin(_DqnTrainProgressMixin):
                         done=bool(terminals[i]),
                     )
                 ):
-                    self.buffer.add(tr)
+                    agent.buffer.add(tr)
 
                 if bool(episode_ends[i]):
                     for tr in nstep_adders[i].flush():
-                        self.buffer.add(tr)
+                        agent.buffer.add(tr)
 
-            base = int(self.global_step)
+            base = int(agent.global_step)
             for k in range(n_envs):
                 step_i = base + k
-                if step_i >= int(self.start_training) and (step_i % int(self.training_frequency) == 0):
-                    self._learn_step()
+                if step_i >= int(agent.start_training) and (
+                    step_i % int(agent.training_frequency) == 0
+                ):
+                    agent._learn_step()
 
-            self.global_step += n_envs
+            agent.global_step += n_envs
             obs = next_obs
 
             if progress_callback is not None and (
-                int(self.global_step) % max(1, int(progress_interval)) == 0
+                int(agent.global_step) % max(1, int(progress_interval)) == 0
             ):
-                self._emit_step_progress(
+                emit_step_progress(
+                    agent,
                     progress_callback,
                     start_t=start_t,
                     total_env_steps=int(total_env_steps),
@@ -160,7 +173,7 @@ class _DqnTrainVectorEnvMixin(_DqnTrainProgressMixin):
             if bool(np.any(episode_ends)):
                 done_idx = np.where(episode_ends)[0].tolist()
                 for i in done_idx:
-                    self.episode += 1
+                    agent.episode += 1
 
                     end_reason = _extract_end_reason(infos, i)
                     if end_reason is None:
@@ -169,11 +182,23 @@ class _DqnTrainVectorEnvMixin(_DqnTrainProgressMixin):
                         elif bool(truncs[i]):
                             end_reason = "time_limit"
 
-                    if self.logger is not None:
+                    if agent.logger is not None:
                         try:
-                            self.logger.add_scalar("episode/foods", int(ep_foods[i]), int(self.global_step))
-                            self.logger.add_scalar("episode/length", int(ep_lengths[i]), int(self.global_step))
-                            self.logger.add_scalar("episode/return", float(ep_rewards[i]), int(self.global_step))
+                            agent.logger.add_scalar(
+                                "episode/foods",
+                                int(ep_foods[i]),
+                                int(agent.global_step),
+                            )
+                            agent.logger.add_scalar(
+                                "episode/length",
+                                int(ep_lengths[i]),
+                                int(agent.global_step),
+                            )
+                            agent.logger.add_scalar(
+                                "episode/return",
+                                float(ep_rewards[i]),
+                                int(agent.global_step),
+                            )
                         except Exception:
                             pass
 
@@ -182,7 +207,8 @@ class _DqnTrainVectorEnvMixin(_DqnTrainProgressMixin):
                     except Exception:
                         max_foods_ever = int(ep_foods[i])
 
-                    self._emit_episode_end_progress(
+                    emit_episode_end_progress(
+                        agent,
                         progress_callback,
                         start_t=start_t,
                         total_env_steps=int(total_env_steps),
@@ -196,7 +222,7 @@ class _DqnTrainVectorEnvMixin(_DqnTrainProgressMixin):
                     ep_rewards[i] = 0.0
                     ep_lengths[i] = 0
                     ep_foods[i] = 0
-
+    finally:
         try:
             venv.close()
         except Exception:

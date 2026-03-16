@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import sys
-from typing import TYPE_CHECKING, Any, Dict
+from typing import TYPE_CHECKING, Dict
 
+from mlsnake.config.schema import SnakeConfig
 from mlsnake.env import SnakeEnv
 
 if TYPE_CHECKING:
@@ -14,10 +15,11 @@ if TYPE_CHECKING:
 class SnakeTUIViewer:
     """Lightweight terminal UI viewer for live training."""
 
-    def __init__(self, env_config: Any) -> None:
-        enabled_flag = getattr(env_config, "tui_enable", False)
+    def __init__(self, env_config: SnakeConfig) -> None:
+        tui_cfg = env_config.tui
+        enabled_flag = tui_cfg.tui_enable
         self.enabled: bool = bool(enabled_flag)
-        self.update_interval: int = int(getattr(env_config, "tui_update_interval_steps", 0))
+        self.update_interval: int = int(tui_cfg.tui_update_interval_steps)
         self._last_render_step: int = -1
         self._warned_not_tty: bool = False
 

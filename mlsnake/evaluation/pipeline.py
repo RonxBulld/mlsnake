@@ -7,9 +7,9 @@ import os
 import sys
 from typing import Any
 
-from mlsnake.config.env_config import read_simple_yaml, to_namespace
+from mlsnake.config.env_config import load_config
 from mlsnake.config.train_config import resolve_model_path
-from mlsnake.env import SnakeEnv
+from mlsnake.env import SnakeEnv, SnakeEnvSettings
 from mlsnake.utils.runtime import select_device, set_global_seeds
 
 from .policy import choose_action
@@ -30,44 +30,50 @@ def evaluate(
     cvar_alpha: float | None = None,
 ) -> None:
     """Run model evaluation loop and print summary metrics."""
-    cfg_dict = read_simple_yaml(cfg_path)
-
-    cfg_eval = dict(cfg_dict)
+    config = load_config(cfg_path)
+    cfg_overrides: dict[str, Any] = {}
     if seed is not None:
-        cfg_eval["seed"] = int(seed)
-        cfg_eval["env_seed"] = int(seed)
+        cfg_overrides["seed"] = int(seed)
+        cfg_overrides["env_seed"] = int(seed)
     if render:
-        cfg_eval["render"] = True
-        cfg_eval["render_mode"] = "human"
+        cfg_overrides["render"] = True
+        cfg_overrides["render_mode"] = "human"
     else:
-        cfg_eval["render"] = False
+        cfg_overrides["render"] = False
+    config = config.with_overrides(**cfg_overrides)
 
-    config = to_namespace(cfg_eval)
-    device = select_device(device_str or str(getattr(config, "device", "cpu")))
+    device = select_device(device_str or str(config.runtime.device))
 
-    eval_seed = int(seed if seed is not None else getattr(config, "seed", 1))
+    eval_seed = int(seed if seed is not None else config.runtime.seed)
     set_global_seeds(eval_seed)
 
-    env = SnakeEnv(config)
+    env = SnakeEnv(SnakeEnvSettings.from_sources(config.env, config.reward))
     print(
         f"Eval env created: {env.width}x{env.height}, "
         f"frame_stack={env.frame_stack}, device={device.type}"
     )
 
     if model_path is None:
-        model_path = resolve_model_path(cfg_dict, script_file=script_file)
+        model_path = resolve_model_path(config, script_file=script_file)
     if not os.path.isfile(model_path):
         print(f"ERROR: model checkpoint not found: {model_path}")
         sys.exit(1)
 
     from mlsnake.agents.factory import build_eval_model, load_checkpoint
 
-    algo_name = str(algo or cfg_dict.get("algo", "dqn")).lower()
-    cfg_eval["algo"] = algo_name
-    eval_cvar_alpha = float(cvar_alpha if cvar_alpha is not None else cfg_dict.get("cvar_alpha", 1.0))
+    algo_name = str(algo or config.agent.algo).lower()
+    eval_config = config.with_overrides(algo=algo_name)
+    eval_cvar_alpha = float(
+        cvar_alpha if cvar_alpha is not None else config.agent.cvar_alpha
+    )
     eval_cvar_alpha = float(max(1e-3, min(1.0, eval_cvar_alpha)))
 
-    model = build_eval_model(cfg_eval, env, device)
+    model = build_eval_model(
+        eval_config,
+        obs_shape=tuple(int(v) for v in env.observation_space.shape),
+        n_actions=int(env.action_space.n),
+        device=device,
+    )
     load_checkpoint(model, model_path, device)
     print(f"Loaded model from: {model_path}")
 

@@ -70,8 +70,8 @@ class SnakeRenderMixin:
 
         if self.state.walls:
             for wall_point in self.state.walls:
-                x = int(getattr(wall_point, "x", wall_point[0]))
-                y = int(getattr(wall_point, "y", wall_point[1]))
+                x = int(wall_point.x)
+                y = int(wall_point.y)
                 if 0 <= x < width and 0 <= y < height:
                     img_small[y, x] = color_wall
 
@@ -214,8 +214,8 @@ class SnakeRenderMixin:
 
         if self.state.walls:
             for wall_point in self.state.walls:
-                x = int(getattr(wall_point, "x", wall_point[0]))
-                y = int(getattr(wall_point, "y", wall_point[1]))
+                x = int(wall_point.x)
+                y = int(wall_point.y)
                 if 0 <= x < self.width and 0 <= y < self.height:
                     pg.draw.rect(screen, wall, pg.Rect(x * cell, y * cell, cell, cell))
 

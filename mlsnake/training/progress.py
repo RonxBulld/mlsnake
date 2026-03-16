@@ -1,4 +1,4 @@
-"""Shared progress-callback emitters and episode-window aggregators."""
+"""Shared progress emitters, observers, and episode-window aggregators."""
 
 from __future__ import annotations
 
@@ -9,86 +9,121 @@ from typing import Any, Callable, Dict, Optional
 from mlsnake.utils.timing import format_duration
 
 
-class _DqnTrainProgressMixin:
-    """Provide reusable step/episode progress callback payload emitters."""
+ProgressCallback = Optional[Callable[[Dict[str, Any]], None]]
 
-    def _emit_step_progress(
-        self,
-        progress_callback: Optional[Callable[[Dict[str, Any]], None]],
-        *,
-        start_t: float,
-        total_env_steps: int,
-        foods_this_ep: int,
-        ep_len: int,
-        ep_return: float,
-    ) -> None:
-        if progress_callback is None:
-            return
-        elapsed = max(1e-6, time.perf_counter() - start_t)
-        sps = float(self.global_step) / elapsed
-        remaining = max(0, int(total_env_steps) - int(self.global_step))
-        eta_sec = float(remaining) / max(1e-6, sps)
-        try:
-            progress_callback(
-                {
-                    "event": "step",
-                    "global_step": int(self.global_step),
-                    "total_steps": int(total_env_steps),
-                    "episode": int(self.episode),
-                    "epsilon": float(self._epsilon()),
-                    "updates": int(getattr(self, "_updates", 0)),
-                    "last_td_loss": float(getattr(self, "_last_td_loss", float("nan"))),
-                    "elapsed_sec": float(elapsed),
-                    "eta_sec": float(eta_sec),
-                    "sps": float(sps),
-                    "foods_this_ep": int(foods_this_ep),
-                    "ep_len": int(ep_len),
-                    "ep_return": float(ep_return),
-                }
-            )
-        except Exception:
-            pass
 
-    def _emit_episode_end_progress(
-        self,
-        progress_callback: Optional[Callable[[Dict[str, Any]], None]],
-        *,
-        start_t: float,
-        total_env_steps: int,
-        foods_this_ep: int,
-        ep_len: int,
-        ep_return: float,
-        end_reason: Any,
-        max_foods_ever: int,
-    ) -> None:
-        if progress_callback is None:
-            return
-        elapsed = max(1e-6, time.perf_counter() - start_t)
-        sps = float(self.global_step) / elapsed
-        remaining = max(0, int(total_env_steps) - int(self.global_step))
-        eta_sec = float(remaining) / max(1e-6, sps)
-        try:
-            progress_callback(
-                {
-                    "event": "episode_end",
-                    "global_step": int(self.global_step),
-                    "total_steps": int(total_env_steps),
-                    "episode": int(self.episode),
-                    "epsilon": float(self._epsilon()),
-                    "updates": int(getattr(self, "_updates", 0)),
-                    "last_td_loss": float(getattr(self, "_last_td_loss", float("nan"))),
-                    "elapsed_sec": float(elapsed),
-                    "eta_sec": float(eta_sec),
-                    "sps": float(sps),
-                    "foods_this_ep": int(foods_this_ep),
-                    "max_foods_ever": int(max_foods_ever),
-                    "ep_len": int(ep_len),
-                    "ep_return": float(ep_return),
-                    "end_reason": end_reason,
-                }
+def _build_progress_payload(
+    agent: Any,
+    *,
+    event: str,
+    elapsed: float,
+    eta_sec: float,
+    sps: float,
+    total_env_steps: int,
+    foods_this_ep: int,
+    ep_len: int,
+    ep_return: float,
+    end_reason: Any = None,
+    max_foods_ever: int | None = None,
+) -> dict[str, Any]:
+    """Create a progress payload from the current training state."""
+
+    payload = {
+        "event": event,
+        "global_step": int(agent.global_step),
+        "total_steps": int(total_env_steps),
+        "episode": int(agent.episode),
+        "epsilon": float(agent._epsilon()),
+        "updates": int(getattr(agent, "_updates", 0)),
+        "last_td_loss": float(getattr(agent, "_last_td_loss", float("nan"))),
+        "elapsed_sec": float(elapsed),
+        "eta_sec": float(eta_sec),
+        "sps": float(sps),
+        "foods_this_ep": int(foods_this_ep),
+        "ep_len": int(ep_len),
+        "ep_return": float(ep_return),
+    }
+    if max_foods_ever is not None:
+        payload["max_foods_ever"] = int(max_foods_ever)
+    if end_reason is not None:
+        payload["end_reason"] = end_reason
+    return payload
+
+
+def emit_step_progress(
+    agent: Any,
+    progress_callback: ProgressCallback,
+    *,
+    start_t: float,
+    total_env_steps: int,
+    foods_this_ep: int,
+    ep_len: int,
+    ep_return: float,
+) -> None:
+    """Emit a step-level training progress event."""
+
+    if progress_callback is None:
+        return
+    elapsed = max(1e-6, time.perf_counter() - start_t)
+    sps = float(agent.global_step) / elapsed
+    remaining = max(0, int(total_env_steps) - int(agent.global_step))
+    eta_sec = float(remaining) / max(1e-6, sps)
+    try:
+        progress_callback(
+            _build_progress_payload(
+                agent,
+                event="step",
+                elapsed=elapsed,
+                eta_sec=eta_sec,
+                sps=sps,
+                total_env_steps=total_env_steps,
+                foods_this_ep=foods_this_ep,
+                ep_len=ep_len,
+                ep_return=ep_return,
             )
-        except Exception:
-            pass
+        )
+    except Exception:
+        pass
+
+
+def emit_episode_end_progress(
+    agent: Any,
+    progress_callback: ProgressCallback,
+    *,
+    start_t: float,
+    total_env_steps: int,
+    foods_this_ep: int,
+    ep_len: int,
+    ep_return: float,
+    end_reason: Any,
+    max_foods_ever: int,
+) -> None:
+    """Emit an episode-end training progress event."""
+
+    if progress_callback is None:
+        return
+    elapsed = max(1e-6, time.perf_counter() - start_t)
+    sps = float(agent.global_step) / elapsed
+    remaining = max(0, int(total_env_steps) - int(agent.global_step))
+    eta_sec = float(remaining) / max(1e-6, sps)
+    try:
+        progress_callback(
+            _build_progress_payload(
+                agent,
+                event="episode_end",
+                elapsed=elapsed,
+                eta_sec=eta_sec,
+                sps=sps,
+                total_env_steps=total_env_steps,
+                foods_this_ep=foods_this_ep,
+                ep_len=ep_len,
+                ep_return=ep_return,
+                end_reason=end_reason,
+                max_foods_ever=max_foods_ever,
+            )
+        )
+    except Exception:
+        pass
 
 
 @dataclass
@@ -205,7 +240,7 @@ class EpisodeWindowAggregator:
 
 
 class TrainProgressReporter:
-    """Progress callback adapter passed into agent.train()."""
+    """Progress callback adapter passed into the training loop."""
 
     def __init__(
         self,
@@ -227,6 +262,24 @@ class TrainProgressReporter:
         self.tui_live = tui_live
         self.use_console_progress = bool(use_console_progress)
         self.window = EpisodeWindowAggregator(interval=episode_log_interval, logger=logger)
+
+    def _maybe_update_curves(self) -> None:
+        """Move training artifact side effects out of env.step()."""
+
+        env = self.env
+        if env is None or not getattr(env, "auto_plot_food_curve", False):
+            return
+        food_curve_path = getattr(env, "food_curve_path", None)
+        if not food_curve_path:
+            return
+        every = max(1, int(getattr(env, "food_curve_update_every", 100)))
+        history = getattr(env, "episode_scores_history", None)
+        if not history or (len(history) % every) != 0:
+            return
+        try:
+            env.plot_food_curve(food_curve_path)
+        except Exception:
+            pass
 
     def __call__(self, stats: dict[str, Any]) -> None:
         event = str(stats.get("event", ""))
@@ -254,8 +307,10 @@ class TrainProgressReporter:
         eta = format_duration(stats.get("eta_sec"))
 
         if event == "episode_end":
+            self._maybe_update_curves()
             self.window.on_episode_end(stats)
-            self.visualizer.maybe_visualize(self.agent, stats)
+            if self.visualizer is not None:
+                self.visualizer.maybe_visualize(self.agent, stats)
             return
 
         line = (

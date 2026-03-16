@@ -24,6 +24,7 @@ class PrioritizedReplayBuffer:
         # `recency_bias` in [0, 1]: 0 = disabled; 0.3 means +/-30% multiplier range.
         recency_bias: float = 0.0,
         recency_power: float = 1.0,
+        logger: any = None,
     ) -> None:
         # Round capacity up to power of two for simpler SumTree.
         pow2 = 1 << (capacity - 1).bit_length()
@@ -50,6 +51,26 @@ class PrioritizedReplayBuffer:
         self.stamps = np.zeros((self.capacity,), dtype=np.int64)
         self.recency_bias = float(np.clip(recency_bias, 0.0, 1.0))
         self.recency_power = float(max(0.0, recency_power))
+        
+        # Memory usage estimation and logging
+        obs_bytes = self.obs.nbytes + self.next_obs.nbytes
+        meta_bytes = (
+            self.actions.nbytes + self.rewards.nbytes + 
+            self.dones.nbytes + self.discounts.nbytes + self.stamps.nbytes
+        )
+        tree_bytes = self.tree.tree.nbytes
+        total_bytes = obs_bytes + meta_bytes + tree_bytes
+        total_mb = total_bytes / (1024 ** 2)
+        
+        if logger is not None and total_mb > 100:
+            try:
+                logger.log_text(
+                    f"PrioritizedReplayBuffer initialized: "
+                    f"capacity={self.capacity}, estimated memory={total_mb:.1f} MB",
+                    step=0,
+                )
+            except Exception:
+                pass
 
     # ---- Recency helpers ----
     def _recency_factor(self, idx: int) -> float:

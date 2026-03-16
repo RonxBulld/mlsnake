@@ -3,15 +3,15 @@
 from __future__ import annotations
 
 import os
-from argparse import Namespace
 from typing import Any
 
 from mlsnake.config.env_config import DEFAULT_CONFIG_PATH, FALLBACK_CONFIG_PATH
 from mlsnake.config.train_config import default_food_curve_path, resolve_model_path
+from mlsnake.config.schema import SnakeConfig
 from mlsnake.visualization import SnakeTUIViewer
 
 
-def make_tui_viewer(config: Namespace, num_envs: int) -> SnakeTUIViewer | None:
+def make_tui_viewer(config: SnakeConfig, num_envs: int) -> SnakeTUIViewer | None:
     """Create optional terminal viewer for single-env runs."""
     if num_envs > 1:
         return None
@@ -23,7 +23,7 @@ def make_tui_viewer(config: Namespace, num_envs: int) -> SnakeTUIViewer | None:
 
 
 def print_training_header(
-    cfg_path: str, config: Namespace, agent: Any, logger: Any, plot_path: str
+    cfg_path: str, config: SnakeConfig, agent: Any, logger: Any, plot_path: str
 ) -> int:
     """Print startup summary and return num_envs."""
     print("环境创建成功！")
@@ -31,13 +31,13 @@ def print_training_header(
     if getattr(logger, "log_dir", None):
         print(f"TensorBoard 日志目录: {logger.log_dir}")
 
-    algo = str(getattr(config, "algo", "dqn")).lower()
+    algo = str(config.agent.algo).lower()
     if algo == "qrdqn":
         print("SnakePerQRDQN (QR-DQN+CVaR) 智能体创建成功！")
     else:
         print("SnakePerDuelingDDQN 智能体创建成功！")
 
-    num_envs = int(getattr(config, "num_envs", 1))
+    num_envs = int(config.vector.num_envs)
     print(
         f"计算设备: {str(agent.device)} | AMP: {bool(getattr(agent, 'use_amp', False))} "
         f"| 并行环境数: {num_envs}"
@@ -50,7 +50,7 @@ def print_training_header(
     return num_envs
 
 
-def save_model(agent: Any, cfg_dict: dict[str, Any], script_file: str | None) -> str:
+def save_model(agent: Any, cfg_dict: SnakeConfig, script_file: str | None) -> str:
     """Save final checkpoint and return resolved path."""
     model_path = resolve_model_path(cfg_dict, script_file=script_file)
     os.makedirs(os.path.dirname(model_path), exist_ok=True)

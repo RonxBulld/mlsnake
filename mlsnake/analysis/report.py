@@ -8,6 +8,8 @@ from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 
+from mlsnake.config.env_config import load_config
+
 from .stats import (
     analyze_early_late_split,
     analyze_max_score_trend,
@@ -22,26 +24,22 @@ def _append_config_summary(lines: list[str], config_path: Optional[str]) -> None
     lines.append("## 1. 训练配置摘要\n")
     if config_path and os.path.exists(config_path):
         try:
-            import yaml
-
-            with open(config_path, "r", encoding="utf-8") as handle:
-                config = yaml.safe_load(handle)
+            config = load_config(config_path)
             lines.append("| 配置项 | 值 |\n")
             lines.append("|--------|-----|\n")
             key_configs = [
-                ("算法", "agent"),
-                ("学习率", "learning_rate"),
-                ("折扣因子", "gamma"),
-                ("批次大小", "batch_size"),
-                ("缓冲区大小", "buffer_size"),
-                ("总训练步数", "running_steps"),
-                ("ε-贪心起始值", "start_greedy"),
-                ("ε-贪心结束值", "end_greedy"),
-                ("ε衰减步数", "decay_step_greedy"),
+                ("算法", config.agent.algo),
+                ("学习率", config.agent.learning_rate),
+                ("折扣因子", config.agent.gamma),
+                ("批次大小", config.agent.batch_size),
+                ("缓冲区大小", config.agent.buffer_size),
+                ("总训练步数", config.agent.running_steps),
+                ("ε-贪心起始值", config.agent.start_greedy),
+                ("ε-贪心结束值", config.agent.end_greedy),
+                ("ε衰减步数", config.agent.decay_step_greedy),
             ]
-            for label, key in key_configs:
-                if key in config:
-                    lines.append(f"| {label} | {config[key]} |\n")
+            for label, value in key_configs:
+                lines.append(f"| {label} | {value} |\n")
         except Exception as exc:
             lines.append(f"*读取配置文件时出错: {exc}*\n")
     else:

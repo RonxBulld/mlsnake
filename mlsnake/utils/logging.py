@@ -7,7 +7,10 @@ from __future__ import annotations
 
 import os
 import time
-from typing import Optional, Dict, Any
+from typing import TYPE_CHECKING, Any, Dict, Optional
+
+if TYPE_CHECKING:
+    from mlsnake.config.schema import PathsConfig, RuntimeConfig
 
 
 class NoOpLogger:
@@ -61,13 +64,16 @@ class TBLogger(NoOpLogger):
         return self._log_dir
 
 
-def build_logger(config) -> NoOpLogger | TBLogger:
-    logger_kind = str(getattr(config, "logger", "tensorboard")).lower()
+def build_logger(
+    runtime_cfg: "RuntimeConfig",
+    paths_cfg: "PathsConfig",
+) -> NoOpLogger | TBLogger:
+    logger_kind = str(runtime_cfg.logger).lower()
     if logger_kind not in ("tensorboard", "tb"):
         return NoOpLogger()
-    base_dir = getattr(config, "log_dir", "./logs/snake_dqn/")
-    project = getattr(config, "project_name", "Snake_DQN")
-    suffix = f"seed{getattr(config, 'seed', getattr(config, 'env_seed', 1))}"
+    base_dir = paths_cfg.log_dir
+    project = runtime_cfg.project_name
+    suffix = f"seed{runtime_cfg.seed}"
     try:
         return TBLogger(base_dir=base_dir, project=project, run_suffix=suffix)
     except Exception:

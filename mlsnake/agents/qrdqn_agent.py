@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 import numpy as np
 import torch
 
+from mlsnake.config.schema import SnakeConfig
 from mlsnake.models import DuelingQRDQN
 
 from .dqn_agent import SnakePerDuelingDDQNAgent
@@ -15,40 +14,54 @@ from .dqn_agent import SnakePerDuelingDDQNAgent
 class SnakePerQRDQNAgent(SnakePerDuelingDDQNAgent):
     """PER + Double QR-DQN agent with optional CVaR-based action selection."""
 
-    def __init__(self, config: Any, env: Any, logger: Any = None) -> None:
-        super().__init__(config, env, logger)
+    def __init__(
+        self,
+        config: SnakeConfig,
+        env: Any | None = None,
+        *,
+        obs_shape: tuple[int, int, int] | None = None,
+        n_actions: int | None = None,
+        logger: Any = None,
+    ) -> None:
+        super().__init__(
+            config,
+            env,
+            obs_shape=obs_shape,
+            n_actions=n_actions,
+            logger=logger,
+        )
 
-        c, h, w = env.observation_space.shape
-        n_actions = int(env.action_space.n)
-        self.num_quantiles = int(getattr(self.config, "num_quantiles", 51))
+        c, h, w = self.obs_shape
+        agent_cfg = self.agent_config
+        self.num_quantiles = int(agent_cfg.num_quantiles)
         if self.num_quantiles <= 0:
             self.num_quantiles = 51
 
-        use_noisy = bool(getattr(self.config, "use_noisy", False))
+        use_noisy = bool(agent_cfg.use_noisy)
         self.use_noisy = bool(use_noisy)
-        noisy_std_init = float(getattr(self.config, "noisy_std_init", 0.5))
+        noisy_std_init = float(agent_cfg.noisy_std_init)
 
         self.online = DuelingQRDQN(
             in_shape=(c, h, w),
-            n_actions=n_actions,
+            n_actions=self.n_actions,
             num_quantiles=self.num_quantiles,
-            kernels=getattr(self.config, "kernels", (3, 3, 3)),
-            strides=getattr(self.config, "strides", (1, 1, 2)),
-            filters=getattr(self.config, "filters", (8, 16, 32)),
-            fc_hidden=getattr(self.config, "fc_hidden_sizes", (32, 16)),
-            activation=getattr(self.config, "activation", "relu"),
+            kernels=agent_cfg.kernels,
+            strides=agent_cfg.strides,
+            filters=agent_cfg.filters,
+            fc_hidden=agent_cfg.fc_hidden_sizes,
+            activation=agent_cfg.activation,
             use_noisy=use_noisy,
             noisy_std_init=noisy_std_init,
         ).to(self.device)
         self.target = DuelingQRDQN(
             in_shape=(c, h, w),
-            n_actions=n_actions,
+            n_actions=self.n_actions,
             num_quantiles=self.num_quantiles,
-            kernels=getattr(self.config, "kernels", (3, 3, 3)),
-            strides=getattr(self.config, "strides", (1, 1, 2)),
-            filters=getattr(self.config, "filters", (8, 16, 32)),
-            fc_hidden=getattr(self.config, "fc_hidden_sizes", (32, 16)),
-            activation=getattr(self.config, "activation", "relu"),
+            kernels=agent_cfg.kernels,
+            strides=agent_cfg.strides,
+            filters=agent_cfg.filters,
+            fc_hidden=agent_cfg.fc_hidden_sizes,
+            activation=agent_cfg.activation,
             use_noisy=use_noisy,
             noisy_std_init=noisy_std_init,
         ).to(self.device)
@@ -62,14 +75,19 @@ class SnakePerQRDQNAgent(SnakePerDuelingDDQNAgent):
             device=self.device,
         )
 
-        self.cvar_alpha = float(getattr(self.config, "cvar_alpha", 1.0))
+        self.cvar_alpha = float(agent_cfg.cvar_alpha)
         self.cvar_alpha = float(np.clip(self.cvar_alpha, 1e-3, 1.0))
 
-        self.target_agg = str(getattr(self.config, "qrdqn_target_agg", "mean")).lower()
-        self.target_cvar_alpha = float(getattr(self.config, "qrdqn_target_cvar_alpha", self.cvar_alpha))
+        self.target_agg = str(agent_cfg.qrdqn_target_agg).lower()
+        target_cvar_alpha = (
+            self.cvar_alpha
+            if agent_cfg.qrdqn_target_cvar_alpha is None
+            else float(agent_cfg.qrdqn_target_cvar_alpha)
+        )
+        self.target_cvar_alpha = float(target_cvar_alpha)
         self.target_cvar_alpha = float(np.clip(self.target_cvar_alpha, 1e-3, 1.0))
 
-        base_lr = float(getattr(self.config, "learning_rate", 2e-4))
+        base_lr = float(agent_cfg.learning_rate)
         self.optimizer = torch.optim.Adam(self.online.parameters(), lr=base_lr, eps=1e-5)
 
     def _get_taus(self) -> torch.Tensor:
@@ -91,7 +109,7 @@ class SnakePerQRDQNAgent(SnakePerDuelingDDQNAgent):
     def act(self, obs: np.ndarray) -> int:
         eps = float(self._epsilon())
         if np.random.rand() < eps:
-            return int(self.env.action_space.sample())
+            return int(np.random.randint(self.n_actions))
         with torch.no_grad():
             self._maybe_reset_noise()
             x = torch.as_tensor(obs, device=self.device).unsqueeze(0)

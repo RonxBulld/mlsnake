@@ -4,7 +4,11 @@ from __future__ import annotations
 
 import os
 
-from mlsnake.config.env_config import DEFAULT_CONFIG_PATH, FALLBACK_CONFIG_PATH
+from mlsnake.config.env_config import (
+    DEFAULT_CONFIG_PATH,
+    FALLBACK_CONFIG_PATH,
+    load_config,
+)
 from mlsnake.utils.paths import get_project_root
 
 from .export import save_statistics_json
@@ -42,6 +46,8 @@ def main(
         default_cfg = root / DEFAULT_CONFIG_PATH
         fallback_cfg = root / FALLBACK_CONFIG_PATH
         cfg_path = str(default_cfg) if default_cfg.exists() else str(fallback_cfg)
+    if cfg_path and os.path.isfile(cfg_path):
+        load_config(cfg_path)
 
     print("=" * 60)
     print("开始分析训练结果...")
