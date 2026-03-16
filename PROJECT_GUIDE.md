@@ -9,22 +9,33 @@ MLSnake 项目指南
 
 目录结构
 --------
-- `snake_core.py`：纯游戏逻辑（Point、GameStateTuple、步进辅助），无副作用。
-- `xuancesnakeenv.py`：Gymnasium 环境；使用 `MultiChannelFrameStacker` 输出 CHW 堆叠。
-- `frame_stacking.py`：精简版 `MultiChannelFrameStacker`。
-- `snake_agents.py`：独立的 PER + Dueling Double DQN 智能体（仅 PyTorch）。
-- `replay_buffer.py`：基于 SumTree 的优先级回放，含重要性采样与新近性偏置。
-- `dqn_models.py`：适配 CHW uint8 输入的 Dueling DQN 主干。
-- `logger.py`：轻量 TensorBoard 日志封装（`SummaryWriter`）。
-- `train_snake_dqn.py`：训练入口，读取 `snake_env_config.yaml`。
-- `snake_env_config.yaml`：环境/模型/训练/日志的统一配置。
-- `analyze_training_results.py`：训练后分析工具。
-- `tests/`：Pytest 单元测试（环境与回放池）。
+- `mlsnake/core/`：纯游戏逻辑（Point、GameStateTuple、movement、step_result），无副作用。
+- `mlsnake/env/`：Gymnasium 环境适配层；负责 reset/step、帧堆叠接入、奖励组合与渲染 mixin。
+- `mlsnake/models/`：Dueling DQN / QR-DQN 网络主干。
+- `mlsnake/replay/`：PER 与 SumTree 实现。
+- `mlsnake/agents/`：算法内核；负责 act/learn/save，不再承载训练循环。
+- `mlsnake/training/`：训练应用层；负责训练循环、进度汇报、observer 注入、模型保存。
+- `mlsnake/evaluation/`：评估应用层；负责 checkpoint 加载、评估 loop 与统计。
+- `mlsnake/analysis/`：训练结果分析与报告输出。
+- `mlsnake/visualization/`：训练期 GIF 预览与终端 TUI。
+- `mlsnake/cli/`：`train/eval/analyze` 命令入口。
+- `configs/snake_env_default.yaml`：统一配置文件。
+- `tests/`：Pytest 单元与集成测试，包含架构边界守卫。
+
+架构
+----
+- 单仓模块化单体：保持最小、可复现、易改造的 baseline，不扩展为通用 RL 平台。
+- 依赖方向：`core -> env -> models/replay/agents -> training/evaluation/analysis -> cli/visualization`。
+- 关键边界：
+  - `agents/` 不依赖 `training/` 或 `env/`
+  - `env/` 不依赖 `config/` 行为函数
+  - 训练副作用（曲线更新、可视化）由 `training` observer 负责，不放在 `env.step()` 里
+  - 配置在入口边界校验，底层模块只消费已验证参数
 
 快速上手
 --------
 1) 安装依赖：`pip install -r requirements.txt`
-2) 开始训练：`python train_snake_dqn.py`
+2) 开始训练：`python3 train_snake_dqn.py` 或 `python3 -m mlsnake train`
    - 模型：`models/snake_dqn/snake_dqn.pth`
    - 曲线：`food_curve.png`、`snake_rewards_final.png`
 3) 打开 TensorBoard：`tensorboard --logdir logs/snake_dqn`
@@ -34,10 +45,10 @@ MLSnake 项目指南
 - 使用环境变量：`SNAKE_CONFIG=path/to/your_config.yaml python3 train_snake_dqn.py`
 - 或者：`python3 train_snake_dqn.py path/to/your_config.yaml`
 
-默认提供且建议使用的唯一配置为：`snake_env_config.yaml`（已合并最新调优项：更大回放、放缓的探索/β 退火、AMP、目标网 τ 预热、并行采样等）。
+默认提供且建议使用的唯一配置为：`configs/snake_env_default.yaml`（根目录 `snake_env_config.yaml` 仅作回退）。
 
-配置说明（`snake_env_config.yaml`）
--------------------------------
+配置说明（`configs/snake_env_default.yaml`）
+---------------------------------------
 - 通用
   - `project_name`：运行名前缀。
   - `logger`：`tensorboard` 或 `none`。
@@ -58,6 +69,8 @@ MLSnake 项目指南
     - `food_speed_bonus_c`、`food_speed_bonus_T`（越快吃到下一粒奖励越高）。
     - 退火：`shape_anneal_from_steps`、`shape_anneal_duration_steps`、`speed_anneal_from_steps`、`speed_anneal_duration_steps`。
     - 终止：`max_starvation_steps`（未进食超阈值视为饿死）。
+  - 校验：训练、评估、分析入口会自动调用 `mlsnake.config.validator.ensure_valid_config()`。
+  - 类型化：入口加载后会得到 `mlsnake.config.SnakeConfig`；应用层优先使用 section 字段（如 `config.env`、`config.agent`），而 `env/` 保持对 `config` 包无直接依赖，改由 `SnakeEnvSettings` / `RewardSettings` 承接环境局部配置。
 - 模型（Dueling DQN）
   - `kernels`、`strides`、`filters`：卷积堆栈。
   - `fc_hidden_sizes`：卷积后 MLP 主干。
@@ -106,15 +119,17 @@ MLSnake 项目指南
   - 回合：`episode/foods`、`episode/length`、`episode/return`。
   - 探索：`charts/epsilon`。
 - 离线 PNG：`food_curve.png`、`snake_rewards_final.png`。
-- 训练后分析：`python analyze_training_results.py logs/snake_dqn` 汇总曲线与趋势。
+- 训练后分析：`python3 analyze_training_results.py logs/snake_dqn` 或 `python3 -m mlsnake analyze logs/snake_dqn`。
+- 训练中自动更新曲线由 `training` observer 驱动，而不是 `env.step()` 内部直接写文件。
 
 测试
 ----
 - 运行：`pytest -q`
 - 覆盖：
-  - 环境观测形状与类型：`tests/test_env_gym.py`；
-  - PER 基本行为：`tests/test_replay_buffer.py`；
-  - 新近性偏置偏好：`tests/test_recency_bias.py`。
+  - 环境观测形状与类型：`tests/env/test_env_gym.py`
+  - PER 基本行为：`tests/replay/test_replay_buffer.py`
+  - 新近性偏置偏好：`tests/integration/test_recency_bias.py`
+  - 架构边界守卫：`tests/integration/test_architecture_boundaries.py`
 
 容器
 ----
@@ -125,7 +140,7 @@ MLSnake 项目指南
 --------
 - 移除 Xuance；环境改为纯 Gymnasium `Env`。
 - 以仓内 PER + Dueling Double DQN 替代外部代理/学习器。
-- 增加 `logger.py`（TensorBoard）与新近性采样。
+- 增加 `logger.py`（TensorBoard）、新近性采样与架构边界测试。
 - `requirements.txt` 不再依赖 Xuance。
 
 故障排除

@@ -9,7 +9,7 @@ max_episode_steps: 500  # 每个 episode 的最大步数上限。
 # - true: 视为 true terminal（更贴合“固定 500 步预算内最大化 foods/episode”的目标）
 # - false: time_limit 仅作为截断，训练时继续 bootstrap（更贴合 continuing 任务）
 time_limit_is_terminal: true
-frame_stack: 8  # 帧堆叠数量，用于提供时序信息。
+frame_stack: 4  # 帧堆叠数量，用于提供时序信息。
 render: False  # 是否渲染（human 模式将弹窗，rgb_array 返回帧）
 render_mode: "human"  # 支持 human（pygame）与 rgb_array。
 fps: 50  # 渲染帧率（仅在人类观察时使用）。
@@ -29,10 +29,10 @@ distance_coef: 0.02            # 塑形系数k（靠近每格约+0.02）
 shape_gamma: 0.99              # 塑形折扣（建议与训练γ一致或接近）
 food_speed_bonus_c: 0.3        # 速度加成权重c（略降，减弱极端快吃局的超高奖励）
 food_speed_bonus_T: 50         # 速度加成时间窗口T（步），T内越快吃加成越高
-shape_anneal_from_steps: 50000       # 塑形退火起点（按单个环境的全局步数计，更早开始淡出）
-shape_anneal_duration_steps: 150000  # 塑形线性退火时长（约在训练中段前后基本退完）
-speed_anneal_from_steps: 50000       # 速度加成退火起点
-speed_anneal_duration_steps: 150000  # 速度加成线性退火时长
+shape_anneal_from_steps: 8000       # 塑形退火起点（按单个环境的全局步数计，更早开始淡出）
+shape_anneal_duration_steps: 40000   # 塑形线性退火时长（约在训练中段前后基本退完）
+speed_anneal_from_steps: 8000        # 速度加成退火起点
+speed_anneal_duration_steps: 40000   # 速度加成线性退火时长
 max_starvation_steps: 200            # 未吃到食物判定“饿死”的步数阈值
 
 # DQN model
@@ -44,7 +44,7 @@ filters: [32, 64, 64]
 fc_hidden_sizes: [128, 64]
 # 使用 SiLU 激活，相比 ReLU 收敛更平滑
 activation: "silu"
-num_quantiles: 51        # QR-DQN 使用的分位数个数（仅当 algo == "qrdqn" 时生效）
+num_quantiles: 31        # QR-DQN 使用的分位数个数（仅当 algo == "qrdqn" 时生效）
 cvar_alpha: 0.3          # CVaR 风险系数：1.0 表示风险中性；0.3 表示默认考察最差 30% 情况。
 # Double-target 聚合策略（用于 next_action 选择）：CVaR 通常更稳健，减少灾难性过估计。
 qrdqn_target_agg: "cvar"
@@ -61,20 +61,20 @@ n_step: 1
 seed: 1
 buffer_size: 200000
 batch_size: 2048
-learning_rate: 0.00007
-lr_warmup_steps: 50000          # 学习率预热步数：从 0 线性增加到 learning_rate
+learning_rate: 0.0001
+lr_warmup_steps: 5000           # 学习率预热步数：从 0 线性增加到 learning_rate
 lr_decay_from_steps: 5000000    # 学习率开始衰减的步数（global_step）
 lr_decay_steps: 15000000        # 学习率线性衰减持续的步数
 lr_final_factor: 0.2            # 衰减结束时的学习率比例（最终 lr = learning_rate * lr_final_factor）
 gamma: 0.99
 
-start_greedy: 0.4
-end_greedy: 0.02
-decay_step_greedy: 2500000
+start_greedy: 0.35
+end_greedy: 0.05
+decay_step_greedy: 150000
 sync_frequency: 500
 training_frequency: 32
-running_steps: 20000000
-start_training: 10000
+running_steps: 500000
+start_training: 3000
 episode_log_interval: 100  # 训练控制台区间统计的窗口宽度（每 N 局打印一次汇总）
 
 use_grad_clip: True

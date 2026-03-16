@@ -1,0 +1,51 @@
+# Minimal Snake DQN Configuration
+# For detailed documentation, see docs/config_reference.md
+
+# Project
+project_name: "Snake_DQN"
+logger: "tensorboard"
+device: "cuda:0"
+
+# Environment
+env_seed: 1
+max_episode_steps: 500
+frame_stack: 4
+render: False
+
+# Rewards
+step_penalty: -0.003
+base_food_reward: 1.0
+use_potential_shaping: true
+distance_coef: 0.02
+
+# Model
+algo: "qrdqn"
+filters: [32, 64, 64]
+fc_hidden_sizes: [128, 64]
+activation: "silu"
+
+# Training
+seed: 1
+buffer_size: 200000
+batch_size: 2048
+learning_rate: 0.0001
+gamma: 0.99
+running_steps: 500000
+
+# Exploration
+start_greedy: 0.35
+end_greedy: 0.05
+decay_step_greedy: 150000
+
+# PER
+PER_alpha: 0.7
+PER_beta0: 0.6
+recency_bias: 0.2
+
+# Target Network
+target_update_type: "soft"
+target_tau: 0.003
+
+# Paths
+log_dir: "./logs/snake_dqn/"
+model_dir: "./models/snake_dqn/"

@@ -23,8 +23,8 @@
 ## 架构
 
 - **单一主包**：源码集中在 `mlsnake/`，根目录仅保留配置与入口薄包装
-- **领域驱动分层**：按业务划分子包（core/env/models/replay/agents/training/evaluation/analysis/visualization）
-- **依赖方向清晰**：自底向上单向依赖，无环（core → env → models/replay → agents → 编排层 → cli）
+- **分层明确**：`core` 负责纯规则，`env` 负责 Gym 适配，`models/replay/agents` 负责 RL 内核，`training/evaluation/analysis` 负责应用编排，`cli/visualization` 负责接口与观测
+- **依赖方向清晰**：训练循环位于 `training/`，`agents/` 不再反向依赖 `training/`；环境奖励通过组合 `RewardShaper` 完成，`env/` 不再依赖 `config/` 中的行为函数
 
 ```mermaid
 flowchart TD
@@ -61,24 +61,26 @@ flowchart TD
     cli --> analysis
     cli --> viz
     training --> agents
+    training --> env
+    training --> config
     evaluation --> agents
+    evaluation --> env
+    evaluation --> config
+    analysis --> config
+    analysis --> utils
     viz --> env
     agents --> models
     agents --> replay
-    agents --> env
-    models --> env
-    replay --> env
     env --> core
-    core --> config
     config --> utils
 ```
 
-注：`analysis` 直接依赖 `config` 与 `utils`（路径解析等），图中为简化未画出；`utils` 被各层引用。
+注：`utils` 仅承载技术性基础设施；新的业务切片应落到明确的应用层模块，而不是继续堆入 `utils/`。
 
 ## 快速上手
 
 1) 安装依赖：`pip install -r requirements.txt`
-2) 开始训练：`python train_snake_dqn.py` 或 `python -m mlsnake train`
+2) 开始训练：`python3 train_snake_dqn.py` 或 `python3 -m mlsnake train`
    - 模型：`models/snake_dqn/snake_dqn.pth`
    - 曲线：`food_curve.png`、`snake_rewards_final.png`
 3) 打开 TensorBoard：`tensorboard --logdir logs/snake_dqn`
@@ -91,6 +93,9 @@ flowchart TD
 默认提供且建议使用的唯一配置为：`configs/snake_env_default.yaml`（或根目录 `snake_env_config.yaml` 回退）。
 
 ## 配置说明（`configs/snake_env_default.yaml`）
+
+- 运行时加载会先校验，再转换为轻量 typed config：`mlsnake.config.SnakeConfig`。
+- 应用编排层优先使用 `config.runtime`、`config.env`、`config.agent` 这类 section；`env/` 仍保持对 `config` 包无直接依赖，并通过 `SnakeEnvSettings` / `RewardSettings` 接收环境所需的局部配置。
 
 - 通用
   - `project_name`：运行名前缀。
@@ -126,7 +131,7 @@ flowchart TD
 
 - TensorBoard 标量：`loss/td_loss`、`q/means`、`episode/foods`、`charts/epsilon` 等。
 - 离线 PNG：`food_curve.png`、`snake_rewards_final.png`。
-- 训练后分析：`python analyze_training_results.py logs/snake_dqn` 或 `python -m mlsnake analyze logs/snake_dqn`。
+- 训练后分析：`python3 analyze_training_results.py logs/snake_dqn` 或 `python3 -m mlsnake analyze logs/snake_dqn`。
 
 ## 测试
 
