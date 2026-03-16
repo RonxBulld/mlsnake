@@ -6,6 +6,7 @@ import random
 from typing import Iterable, Optional, Tuple, Union
 
 from .movement import get_new_direction, get_new_head_position
+from .step_result import StepResult
 from .types import GameStateTuple, Point
 
 
@@ -66,8 +67,12 @@ def snake_game_step(
     score: int = 0,
     last_food_steps: int = 0,
     max_starvation_steps: int = 200,
-) -> Tuple[GameStateTuple, bool, Optional[str]]:
-    """Pure transition function for one snake step."""
+) -> StepResult:
+    """Pure transition function for one snake step.
+    
+    Returns:
+        StepResult with new state, game_over flag, and optional reason.
+    """
 
     if not isinstance(state, GameStateTuple):
         raise TypeError(f"state必须是GameStateTuple，得到{type(state)}")
@@ -130,7 +135,7 @@ def snake_game_step(
         new_head, body_for_collision, width, height, state.walls
     )
     if collision:
-        return state, True, collision_reason
+        return StepResult(state, True, collision_reason)
 
     new_body = snake_body.copy()
     if ate_food:
@@ -145,10 +150,10 @@ def snake_game_step(
 
     if new_last_food_steps >= max_starvation_steps:
         new_state = GameStateTuple(snake_body=new_body, food=new_food, walls=state.walls)
-        return new_state, True, "starvation"
+        return StepResult(new_state, True, "starvation")
 
     new_state = GameStateTuple(snake_body=new_body, food=new_food, walls=state.walls)
-    return new_state, False, None
+    return StepResult(new_state, False, None)
 
 
 def generate_random_food(state: GameStateTuple, width: int, height: int) -> Point:

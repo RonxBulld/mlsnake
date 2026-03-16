@@ -8,12 +8,14 @@ from .gameplay import (
 )
 from .grid_codec import grid_to_state, state_to_grid
 from .movement import get_new_direction, get_new_head_position
+from .step_result import StepResult
 from .types import GameState, GameStateTuple, Point
 
 __all__ = [
     "Point",
     "GameState",
     "GameStateTuple",
+    "StepResult",
     "get_new_direction",
     "get_new_head_position",
     "check_collision",
