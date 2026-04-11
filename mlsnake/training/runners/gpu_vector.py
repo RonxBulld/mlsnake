@@ -9,6 +9,7 @@ import torch
 
 from mlsnake.env.settings import RewardSettings
 from mlsnake.env.tensor_snake_env import TensorSnakeEnv
+from mlsnake.training.action_mask import log_action_safety_metrics, masked_epsilon_greedy_actions
 from mlsnake.training.progress import SPSEstimator, emit_episode_end_progress, emit_step_progress
 from mlsnake.training.runners.nstep import batched_nstep_return
 from mlsnake.training.stop_event import _stop_event
@@ -39,22 +40,46 @@ def _count_learning_updates(
     return 1 + (last_step - first_learn) // int(frequency)
 
 
-def _act_batch(agent: Any, obs_batch: torch.Tensor) -> torch.Tensor:
+def _act_batch(
+    agent: Any,
+    obs_batch: torch.Tensor,
+    *,
+    agent_cfg: Any | None = None,
+    safe_mask: torch.Tensor | None = None,
+    distance_delta: torch.Tensor | None = None,
+    hunger_ratio: torch.Tensor | None = None,
+) -> tuple[torch.Tensor, dict[str, float] | None]:
     """Vectorized epsilon-greedy action selection that stays on the device."""
 
     eps = float(agent._epsilon())
-    batch_size = int(obs_batch.shape[0])
-    random_actions = torch.randint(0, int(agent.n_actions), (batch_size,), device=obs_batch.device)
-    # When epsilon is zero we skip the random-mask work entirely.
-    if eps <= 0.0:
-        return agent._q_values_batch(obs_batch).argmax(dim=1).to(torch.int64)
+    q = agent._q_values_batch(obs_batch)
+    if safe_mask is None:
+        batch_size = int(obs_batch.shape[0])
+        random_actions = torch.randint(0, int(agent.n_actions), (batch_size,), device=obs_batch.device)
+        if eps <= 0.0:
+            return q.argmax(dim=1).to(torch.int64), None
 
-    random_mask = torch.rand((batch_size,), device=obs_batch.device) < eps
-    if bool(torch.all(random_mask)):
-        return random_actions
+        random_mask = torch.rand((batch_size,), device=obs_batch.device) < eps
+        if bool(torch.all(random_mask)):
+            return random_actions, None
 
-    greedy_actions = agent._q_values_batch(obs_batch).argmax(dim=1).to(torch.int64)
-    return torch.where(random_mask, random_actions, greedy_actions)
+        greedy_actions = q.argmax(dim=1).to(torch.int64)
+        return torch.where(random_mask, random_actions, greedy_actions), None
+
+    chosen, stats = masked_epsilon_greedy_actions(
+        q_values=q,
+        epsilon=eps,
+        n_actions=int(agent.n_actions),
+        safe_mask=safe_mask,
+        hunger_ratio=hunger_ratio,
+        mask_hunger_bias=bool(getattr(agent_cfg, "mask_hunger_bias", False)),
+        mask_hunger_ratio=float(getattr(agent_cfg, "mask_hunger_ratio", 0.70)),
+        mask_food_distance_bonus=float(
+            getattr(agent_cfg, "mask_food_distance_bonus", 0.15)
+        ),
+        distance_delta=distance_delta,
+    )
+    return chosen, stats
 
 
 def _next_obs_for_replay(
@@ -225,6 +250,7 @@ def train_gpu_vector_env(
         batched_nstep_state = _init_batched_nstep_state(obs, n_step)
     sps_est = SPSEstimator()
     start_t = time.perf_counter()
+    agent_cfg = getattr(agent, "agent_config", getattr(agent.config, "agent", None))
 
     try:
         while int(agent.global_step) < int(total_env_steps):
@@ -233,7 +259,21 @@ def train_gpu_vector_env(
 
             # One loop iteration equals ``num_envs`` environment transitions.
             # Action selection and env stepping stay on the tensor device.
-            actions = _act_batch(agent, obs)
+            safety_stats = None
+            if bool(getattr(agent_cfg, "use_actions_mask", False)):
+                safety_info = tenv.action_safety_info()
+                actions, safety_stats = _act_batch(
+                    agent,
+                    obs,
+                    agent_cfg=agent_cfg,
+                    safe_mask=safety_info["safe_mask"],
+                    distance_delta=safety_info["distance_delta"],
+                    hunger_ratio=safety_info["hunger_ratio"],
+                )
+            else:
+                actions, safety_stats = _act_batch(agent, obs, agent_cfg=agent_cfg)
+            if safety_stats is not None:
+                log_action_safety_metrics(agent, safety_stats)
             next_obs, rewards, terms, truncs, infos = tenv.step(actions)
 
             episode_ends = terms | truncs

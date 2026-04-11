@@ -141,6 +141,20 @@ def validate_config(config: Mapping[str, Any]) -> list[str]:
             f"(recency_power 必须 >= 0)"
         )
 
+    mask_hunger_ratio = config.get("mask_hunger_ratio", 0.70)
+    if not (0.0 <= float(mask_hunger_ratio) <= 1.0):
+        errors.append(
+            "mask_hunger_ratio must be in [0, 1] "
+            "(mask_hunger_ratio 必须在 [0,1] 范围内)"
+        )
+
+    mask_food_distance_bonus = config.get("mask_food_distance_bonus", 0.15)
+    if float(mask_food_distance_bonus) < 0.0:
+        errors.append(
+            "mask_food_distance_bonus must be >= 0 "
+            "(mask_food_distance_bonus 必须 >= 0)"
+        )
+
     lower_tail_quantile_fraction = config.get("lower_tail_quantile_fraction", 0.0)
     if not (0.0 <= float(lower_tail_quantile_fraction) <= 1.0):
         errors.append(

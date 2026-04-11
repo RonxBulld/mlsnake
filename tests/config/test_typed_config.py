@@ -181,6 +181,10 @@ def test_parse_config_reads_hunger_and_lower_tail_settings() -> None:
             "hunger_shape_max_multiplier": 1.8,
             "lower_tail_quantile_fraction": 0.2,
             "lower_tail_quantile_weight": 1.3,
+            "use_actions_mask": True,
+            "mask_hunger_bias": True,
+            "mask_hunger_ratio": 0.75,
+            "mask_food_distance_bonus": 0.2,
         }
     )
 
@@ -189,3 +193,7 @@ def test_parse_config_reads_hunger_and_lower_tail_settings() -> None:
     assert config.reward.hunger_shape_max_multiplier == pytest.approx(1.8)
     assert config.agent.lower_tail_quantile_fraction == pytest.approx(0.2)
     assert config.agent.lower_tail_quantile_weight == pytest.approx(1.3)
+    assert config.agent.use_actions_mask is True
+    assert config.agent.mask_hunger_bias is True
+    assert config.agent.mask_hunger_ratio == pytest.approx(0.75)
+    assert config.agent.mask_food_distance_bonus == pytest.approx(0.2)

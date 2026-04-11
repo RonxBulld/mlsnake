@@ -130,6 +130,49 @@ class SnakeEnv(SnakeStatsMixin, SnakeRenderMixin, gym.Env):
             return None
         return int(abs(state.head.x - state.food.x) + abs(state.head.y - state.food.y))
 
+    def action_safety_info(self) -> dict[str, np.ndarray | float]:
+        """Return one-step safety and food-distance deltas for all relative actions."""
+
+        curr_distance = self._food_distance(self.state)
+        safe_mask = np.ones((3,), dtype=bool)
+        distance_delta = np.zeros((3,), dtype=np.float32)
+
+        for action_id, action_str in self.ACTION_MAP.items():
+            step_result = snake_game_step(
+                state=self.state,
+                width=self.width,
+                height=self.height,
+                direction=self.direction,
+                action=action_str,
+                steps=int(self._current_step) + 1,
+                score=int(self.score),
+                last_food_steps=int(self.last_food_steps),
+                max_starvation_steps=int(self.max_starvation_steps),
+            )
+            unsafe = bool(step_result.game_over) and str(step_result.reason) in {"hit_wall", "hit_self"}
+            safe_mask[action_id] = not unsafe
+
+            if unsafe or curr_distance is None:
+                continue
+
+            next_distance = self._food_distance(step_result.state)
+            if step_result.state.food is None:
+                next_distance = 0
+            if next_distance is None:
+                continue
+            distance_delta[action_id] = float(curr_distance - next_distance)
+
+        hunger_ratio = 0.0
+        if int(self.max_starvation_steps) > 0:
+            hunger_ratio = float(self.last_food_steps) / float(self.max_starvation_steps)
+            hunger_ratio = max(0.0, min(1.0, hunger_ratio))
+
+        return {
+            "safe_mask": safe_mask,
+            "distance_delta": distance_delta,
+            "hunger_ratio": float(hunger_ratio),
+        }
+
     def reset(self, **kwargs):
         self._current_step = 0
         self.episode_count += 1

@@ -6,8 +6,10 @@ import time
 from typing import Any
 
 import numpy as np
+import torch
 
 from mlsnake.env import SnakeEnvSettings
+from mlsnake.training.action_mask import log_action_safety_metrics, masked_epsilon_greedy_actions
 from mlsnake.training.progress import emit_episode_end_progress, emit_step_progress
 from mlsnake.training.stop_event import _stop_event
 from mlsnake.training.runners.nstep import _NStepAdder, _StepItem
@@ -69,24 +71,61 @@ def train_vector_env(
     ep_lengths = np.zeros((n_envs,), dtype=np.int64)
     ep_foods = np.zeros((n_envs,), dtype=np.int32)
     nstep_adders = [_NStepAdder(n_step=int(agent.n_step), gamma=float(agent.gamma)) for _ in range(n_envs)]
+    agent_cfg = getattr(agent, "agent_config", getattr(agent.config, "agent", None))
+    use_actions_mask = bool(getattr(agent_cfg, "use_actions_mask", False))
 
     start_t = time.perf_counter()
     n_actions = int(agent.n_actions)
 
     def _act_batch(obs_batch: np.ndarray) -> np.ndarray:
+        if not use_actions_mask:
+            eps = float(agent._epsilon())
+            batch_size = int(obs_batch.shape[0])
+            rnd = np.random.rand(batch_size)
+            random_acts = np.random.randint(0, n_actions, size=batch_size, dtype=np.int64)
+            if bool(np.all(rnd < eps)):
+                return random_acts
+            q = agent._q_values_batch(obs_batch)
+            greedy = q.argmax(dim=1).detach().cpu().numpy().astype(np.int64)
+            out = greedy
+            if bool(np.any(rnd < eps)):
+                out = out.copy()
+                out[rnd < eps] = random_acts[rnd < eps]
+            return out
+
         eps = float(agent._epsilon())
-        batch_size = int(obs_batch.shape[0])
-        rnd = np.random.rand(batch_size)
-        random_acts = np.random.randint(0, n_actions, size=batch_size, dtype=np.int64)
-        if bool(np.all(rnd < eps)):
-            return random_acts
         q = agent._q_values_batch(obs_batch)
-        greedy = q.argmax(dim=1).detach().cpu().numpy().astype(np.int64)
-        out = greedy
-        if bool(np.any(rnd < eps)):
-            out = out.copy()
-            out[rnd < eps] = random_acts[rnd < eps]
-        return out
+        safety_infos = venv.call("action_safety_info")
+        safe_mask = torch.as_tensor(
+            np.stack([info["safe_mask"] for info in safety_infos], axis=0),
+            dtype=torch.bool,
+            device=q.device,
+        )
+        distance_delta = torch.as_tensor(
+            np.stack([info["distance_delta"] for info in safety_infos], axis=0),
+            dtype=torch.float32,
+            device=q.device,
+        )
+        hunger_ratio = torch.as_tensor(
+            [info["hunger_ratio"] for info in safety_infos],
+            dtype=torch.float32,
+            device=q.device,
+        )
+        chosen, safety_stats = masked_epsilon_greedy_actions(
+            q_values=q,
+            epsilon=eps,
+            n_actions=n_actions,
+            safe_mask=safe_mask,
+            hunger_ratio=hunger_ratio,
+            mask_hunger_bias=bool(getattr(agent_cfg, "mask_hunger_bias", False)),
+            mask_hunger_ratio=float(getattr(agent_cfg, "mask_hunger_ratio", 0.70)),
+            mask_food_distance_bonus=float(
+                getattr(agent_cfg, "mask_food_distance_bonus", 0.15)
+            ),
+            distance_delta=distance_delta,
+        )
+        log_action_safety_metrics(agent, safety_stats)
+        return chosen.detach().cpu().numpy().astype(np.int64)
 
     try:
         while int(agent.global_step) < int(total_env_steps):

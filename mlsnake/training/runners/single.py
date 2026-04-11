@@ -5,7 +5,10 @@ from __future__ import annotations
 import time
 from typing import Any
 
+import numpy as np
+
 from mlsnake.training.progress import emit_episode_end_progress, emit_step_progress
+from mlsnake.training.action_mask import log_action_safety_metrics, masked_epsilon_greedy_actions
 from mlsnake.training.stop_event import _stop_event
 from mlsnake.training.runners.nstep import _NStepAdder, _StepItem
 
@@ -26,12 +29,33 @@ def train_single_env(
 
     nstep = _NStepAdder(n_step=int(agent.n_step), gamma=float(agent.gamma))
     time_limit_is_terminal = bool(agent.config.env.time_limit_is_terminal)
+    agent_cfg = getattr(agent, "agent_config", getattr(agent.config, "agent", None))
+    use_actions_mask = bool(getattr(agent_cfg, "use_actions_mask", False))
     start_t = time.perf_counter()
 
     while int(agent.global_step) < int(total_env_steps):
         if _stop_event.is_set():  # SIGTERM received — exit cleanly
             break
-        action = int(agent.act(obs))
+        if use_actions_mask:
+            q_values = agent._q_values_batch(np.expand_dims(obs, axis=0))
+            safety_info = env.action_safety_info()
+            chosen, safety_stats = masked_epsilon_greedy_actions(
+                q_values=q_values,
+                epsilon=float(agent._epsilon()),
+                n_actions=int(agent.n_actions),
+                safe_mask=safety_info["safe_mask"],
+                hunger_ratio=np.asarray([safety_info["hunger_ratio"]], dtype=np.float32),
+                mask_hunger_bias=bool(getattr(agent_cfg, "mask_hunger_bias", False)),
+                mask_hunger_ratio=float(getattr(agent_cfg, "mask_hunger_ratio", 0.70)),
+                mask_food_distance_bonus=float(
+                    getattr(agent_cfg, "mask_food_distance_bonus", 0.15)
+                ),
+                distance_delta=np.expand_dims(safety_info["distance_delta"], axis=0),
+            )
+            log_action_safety_metrics(agent, safety_stats)
+            action = int(chosen.item())
+        else:
+            action = int(agent.act(obs))
         next_obs, reward, terminated, truncated, info = env.step(action)
 
         episode_end = bool(terminated or truncated)

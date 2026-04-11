@@ -172,6 +172,9 @@ class AgentConfig:
     use_grad_clip: bool = True
     grad_clip_norm: float = 0.3
     use_actions_mask: bool = False
+    mask_hunger_bias: bool = False
+    mask_hunger_ratio: float = 0.70
+    mask_food_distance_bonus: float = 0.15
     use_amp: bool = True
     per_alpha: float = 0.6
     per_beta0: float = 0.6
@@ -367,6 +370,12 @@ class SnakeConfig:
                 use_grad_clip=_as_bool(source.get("use_grad_clip"), True),
                 grad_clip_norm=_as_float(source.get("grad_clip_norm"), 0.3),
                 use_actions_mask=_as_bool(source.get("use_actions_mask"), False),
+                mask_hunger_bias=_as_bool(source.get("mask_hunger_bias"), False),
+                mask_hunger_ratio=_as_float(source.get("mask_hunger_ratio"), 0.70),
+                mask_food_distance_bonus=_as_float(
+                    source.get("mask_food_distance_bonus"),
+                    0.15,
+                ),
                 use_amp=_as_bool(source.get("use_amp"), True),
                 per_alpha=_as_float(source.get("PER_alpha"), 0.6),
                 per_beta0=_as_float(source.get("PER_beta0"), 0.6),
