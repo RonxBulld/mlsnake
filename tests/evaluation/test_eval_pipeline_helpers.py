@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 import torch
 
 from mlsnake.evaluation.policy import choose_action, qrdqn_values
@@ -46,10 +47,16 @@ def test_build_summary_counts_reasons_and_metrics():
 
     assert summary["episodes"] == 4
     assert summary["foods"]["avg"] == 2.5
+    assert summary["foods"]["p10"] == pytest.approx(1.3)
+    assert summary["foods"]["p25"] == pytest.approx(1.75)
+    assert summary["foods"]["bottom_decile_mean"] == 1.0
     assert summary["lengths"]["max"] == 16.0
     assert summary["returns"]["min"] == 1.0
+    assert summary["returns"]["bottom_decile_mean"] == 1.0
     assert summary["reasons"]["hit_wall"] == 2
     assert summary["reasons"]["starvation"] == 1
+    assert summary["reasons_ratio"]["hit_wall"] == 0.5
+    assert summary["reasons_ratio"]["starvation"] == 0.25
 
 
 def test_save_summary_json_persists_payload(tmp_path):

@@ -26,9 +26,15 @@ def test_build_experiment_row_reads_training_and_eval_artifacts(tmp_path) -> Non
         json.dumps(
             {
                 "episodes": 20,
-                "foods": {"avg": 12.0, "std": 2.0},
+                "foods": {
+                    "avg": 12.0,
+                    "std": 2.0,
+                    "p10": 7.0,
+                    "bottom_decile_mean": 6.5,
+                },
                 "returns": {"avg": 14.2},
                 "reasons": {"starvation": 3, "hit_wall": 5},
+                "reasons_ratio": {"starvation": 0.15, "hit_wall": 0.25},
             }
         ),
         encoding="utf-8",
@@ -42,8 +48,12 @@ def test_build_experiment_row_reads_training_and_eval_artifacts(tmp_path) -> Non
     assert row["train_late_return"] == 13.75
     assert row["eval_avg_foods"] == 12.0
     assert row["eval_std_foods"] == 2.0
+    assert row["eval_foods_p10"] == 7.0
+    assert row["eval_foods_bottom_decile_mean"] == 6.5
     assert row["eval_avg_return"] == 14.2
     assert row["starvation_ratio"] == 15.0
+    assert row["hit_wall_ratio"] == 25.0
+    assert row["stability_pass"] is False
 
 
 def test_generate_experiment_comparison_sorts_best_candidate_first(tmp_path) -> None:
@@ -61,11 +71,25 @@ def test_generate_experiment_comparison_sorts_best_candidate_first(tmp_path) -> 
         encoding="utf-8",
     )
     (exp_a / "eval_summary.json").write_text(
-        json.dumps({"episodes": 10, "foods": {"avg": 7.0, "std": 2.5}, "returns": {"avg": 9.0}}),
+        json.dumps(
+            {
+                "episodes": 10,
+                "foods": {"avg": 7.0, "std": 2.5, "p10": 4.0, "bottom_decile_mean": 4.0},
+                "returns": {"avg": 9.0},
+                "reasons_ratio": {"starvation": 0.0, "hit_wall": 0.1, "hit_self": 0.9},
+            }
+        ),
         encoding="utf-8",
     )
     (exp_b / "eval_summary.json").write_text(
-        json.dumps({"episodes": 10, "foods": {"avg": 8.0, "std": 1.5}, "returns": {"avg": 10.0}}),
+        json.dumps(
+            {
+                "episodes": 10,
+                "foods": {"avg": 8.0, "std": 1.5, "p10": 6.0, "bottom_decile_mean": 6.0},
+                "returns": {"avg": 10.0},
+                "reasons_ratio": {"starvation": 0.0, "hit_wall": 0.1, "hit_self": 0.9},
+            }
+        ),
         encoding="utf-8",
     )
 
@@ -78,7 +102,8 @@ def test_generate_experiment_comparison_sorts_best_candidate_first(tmp_path) -> 
     assert saved == str(output_path)
     report = output_path.read_text(encoding="utf-8")
     assert "Best candidate: **exp_b**" in report
-    assert "| exp_b | 8.00 | 1.50 | 10.000 | 9.00 | 1.00 | - |" in report
+    assert "Stability gate" in report
+    assert "| exp_b | PASS | 8.00 | 1.50 | 6.00 | 6.00 | 10.000 | 9.00 | 1.00 | 0.00% | 10.00% | 90.00% |" in report
 
 
 def test_build_experiment_row_uses_parent_name_for_analysis_dirs(tmp_path) -> None:
@@ -90,3 +115,48 @@ def test_build_experiment_row_uses_parent_name_for_analysis_dirs(tmp_path) -> No
     row = build_experiment_row(str(exp_dir))
 
     assert row["experiment"] == "exp_parent"
+
+
+def test_generate_experiment_comparison_prefers_stable_candidate_over_higher_mean(tmp_path) -> None:
+    stable = tmp_path / "stable"
+    risky = tmp_path / "risky"
+    stable.mkdir()
+    risky.mkdir()
+
+    (stable / "training_stats.json").write_text(
+        json.dumps({"episode/foods": {"trend": {"late_mean": 11.0}, "statistics": {"std": 2.0}}}),
+        encoding="utf-8",
+    )
+    (risky / "training_stats.json").write_text(
+        json.dumps({"episode/foods": {"trend": {"late_mean": 12.0}, "statistics": {"std": 2.5}}}),
+        encoding="utf-8",
+    )
+    (stable / "eval_summary.json").write_text(
+        json.dumps(
+            {
+                "episodes": 100,
+                "foods": {"avg": 22.0, "std": 4.0, "p10": 16.0, "bottom_decile_mean": 15.5},
+                "returns": {"avg": 30.0},
+                "reasons_ratio": {"starvation": 0.05, "hit_wall": 0.02, "hit_self": 0.93},
+            }
+        ),
+        encoding="utf-8",
+    )
+    (risky / "eval_summary.json").write_text(
+        json.dumps(
+            {
+                "episodes": 100,
+                "foods": {"avg": 24.0, "std": 4.1, "p10": 11.0, "bottom_decile_mean": 10.0},
+                "returns": {"avg": 33.0},
+                "reasons_ratio": {"starvation": 0.25, "hit_wall": 0.01, "hit_self": 0.74},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    output_path = tmp_path / "comparison.md"
+    generate_experiment_comparison([str(risky), str(stable)], str(output_path))
+    report = output_path.read_text(encoding="utf-8")
+
+    assert "Best candidate: **stable**" in report
+    assert "| risky | FAIL | 24.00 | 4.10 | 11.00 | 10.00 | 33.000 | 12.00 | 2.50 | 25.00% | 1.00% | 74.00% |" in report

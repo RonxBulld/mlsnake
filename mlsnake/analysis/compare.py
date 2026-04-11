@@ -56,10 +56,33 @@ def build_experiment_row(experiment_dir: str) -> dict[str, Any]:
     eval_summary = _read_json(os.path.join(experiment_dir, "eval_summary.json"))
 
     episodes = _nested(eval_summary, "episodes")
-    starvation_count = _nested(eval_summary, "reasons", "starvation")
-    starvation_ratio = None
-    if episodes and starvation_count is not None and episodes > 0:
-        starvation_ratio = 100.0 * float(starvation_count) / float(episodes)
+    reasons_ratio = eval_summary.get("reasons_ratio")
+    starvation_ratio = _nested(eval_summary, "reasons_ratio", "starvation")
+    if starvation_ratio is not None:
+        starvation_ratio *= 100.0
+    if starvation_ratio is None:
+        starvation_count = _nested(eval_summary, "reasons", "starvation")
+        if episodes and starvation_count is not None and episodes > 0:
+            starvation_ratio = 100.0 * float(starvation_count) / float(episodes)
+
+    hit_wall_ratio = _nested(eval_summary, "reasons_ratio", "hit_wall")
+    if hit_wall_ratio is not None:
+        hit_wall_ratio *= 100.0
+
+    hit_self_ratio = _nested(eval_summary, "reasons_ratio", "hit_self")
+    if hit_self_ratio is not None:
+        hit_self_ratio *= 100.0
+
+    eval_std_foods = _nested(eval_summary, "foods", "std")
+    eval_bottom_decile = _nested(eval_summary, "foods", "bottom_decile_mean")
+    eval_p10_foods = _nested(eval_summary, "foods", "p10")
+    stability_pass = (
+        starvation_ratio is not None
+        and eval_std_foods is not None
+        and eval_bottom_decile is not None
+        and starvation_ratio <= 10.0
+        and eval_std_foods <= 4.50
+    )
 
     return {
         "experiment": exp_name,
@@ -68,19 +91,27 @@ def build_experiment_row(experiment_dir: str) -> dict[str, Any]:
         "train_foods_std": _nested(training_stats, "episode/foods", "statistics", "std"),
         "train_late_return": _nested(training_stats, "episode/return", "trend", "late_mean"),
         "eval_avg_foods": _nested(eval_summary, "foods", "avg"),
-        "eval_std_foods": _nested(eval_summary, "foods", "std"),
+        "eval_std_foods": eval_std_foods,
+        "eval_foods_p10": eval_p10_foods,
+        "eval_foods_bottom_decile_mean": eval_bottom_decile,
         "eval_avg_return": _nested(eval_summary, "returns", "avg"),
         "starvation_ratio": starvation_ratio,
+        "hit_wall_ratio": hit_wall_ratio,
+        "hit_self_ratio": hit_self_ratio,
+        "stability_pass": stability_pass,
+        "reasons_ratio": reasons_ratio if isinstance(reasons_ratio, dict) else {},
     }
 
 
-def _sort_key(row: dict[str, Any]) -> tuple[float, float, float]:
-    """Rank experiments by eval foods first, then stability, then train foods."""
+def _sort_key(row: dict[str, Any]) -> tuple[float, float, float, float, float]:
+    """Rank experiments by stability gate first, then mean, then tail metrics."""
 
+    stability_pass = 1.0 if bool(row["stability_pass"]) else 0.0
     eval_avg_foods = float(row["eval_avg_foods"] or float("-inf"))
     eval_std_foods = float(row["eval_std_foods"] or float("inf"))
-    train_late_foods = float(row["train_late_foods"] or float("-inf"))
-    return (eval_avg_foods, -eval_std_foods, train_late_foods)
+    bottom_decile = float(row["eval_foods_bottom_decile_mean"] or float("-inf"))
+    starvation_ratio = float(row["starvation_ratio"] or float("inf"))
+    return (stability_pass, eval_avg_foods, bottom_decile, -starvation_ratio, -eval_std_foods)
 
 
 def generate_experiment_comparison(
@@ -112,23 +143,32 @@ def generate_experiment_comparison(
             f"(eval_avg_foods={_format_metric(winner['eval_avg_foods'])})"
         )
         lines.append("")
+        lines.append("Stability gate: `starvation_ratio <= 10%` and `eval_std_foods <= 4.50`.")
+        lines.append("")
         lines.append(
-            "| Experiment | Eval Avg Foods | Eval Std Foods | Eval Avg Return | "
-            "Train Late Foods | Train Foods Std | Starvation |"
+            "| Experiment | Stable | Eval Avg Foods | Eval Std Foods | Eval Foods P10 | "
+            "Eval Bottom10% | Eval Avg Return | Train Late Foods | Train Foods Std | "
+            "Starvation | Hit Wall | Hit Self |"
         )
         lines.append(
-            "|------------|----------------|----------------|-----------------|"
-            "------------------|-----------------|------------|"
+            "|------------|--------|----------------|----------------|----------------|"
+            "----------------|-----------------|------------------|-----------------|"
+            "------------|----------|----------|"
         )
         for row in rows:
             lines.append(
                 f"| {row['experiment']} | "
+                f"{'PASS' if row['stability_pass'] else 'FAIL'} | "
                 f"{_format_metric(row['eval_avg_foods'])} | "
                 f"{_format_metric(row['eval_std_foods'])} | "
+                f"{_format_metric(row['eval_foods_p10'])} | "
+                f"{_format_metric(row['eval_foods_bottom_decile_mean'])} | "
                 f"{_format_metric(row['eval_avg_return'], digits=3)} | "
                 f"{_format_metric(row['train_late_foods'])} | "
                 f"{_format_metric(row['train_foods_std'])} | "
-                f"{_format_metric(row['starvation_ratio'], suffix='%') if row['starvation_ratio'] is not None else '-'} |"
+                f"{_format_metric(row['starvation_ratio'], suffix='%') if row['starvation_ratio'] is not None else '-'} | "
+                f"{_format_metric(row['hit_wall_ratio'], suffix='%') if row['hit_wall_ratio'] is not None else '-'} | "
+                f"{_format_metric(row['hit_self_ratio'], suffix='%') if row['hit_self_ratio'] is not None else '-'} |"
             )
         lines.append("")
         lines.append("## Paths")

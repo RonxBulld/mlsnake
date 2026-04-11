@@ -133,7 +133,9 @@ flowchart TD
 - 离线 PNG：`food_curve.png`、`snake_rewards_final.png`。
 - 训练后分析：`python3 analyze_training_results.py logs/snake_dqn` 或 `python3 -m mlsnake analyze logs/snake_dqn`。
 - 结构化评估摘要：`python3 -m mlsnake eval --config <cfg> --model <pth> --summary-json /tmp/mlsnake/eval_summary.json`
+  - 评估 JSON 现包含 `foods/returns` 的 `p10`、`p25`、`bottom_decile_mean` 以及 `reasons_ratio`
 - 多实验对比：`python3 compare_tuning_runs.py <exp1_analysis_dir> <exp2_analysis_dir> -o /tmp/mlsnake/experiment_comparison.md`
+  - 对比报告默认优先满足稳定性门槛：`starvation_ratio <= 10%` 且 `eval_std_foods <= 4.50`
 
 ## 测试
 
