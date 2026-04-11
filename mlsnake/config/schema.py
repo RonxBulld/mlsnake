@@ -443,6 +443,11 @@ class SnakeConfig:
         flat.update(dict(self.extras))
         return flat
 
+    def flatten(self) -> dict[str, Any]:
+        """Public compatibility helper for callers expecting flat config keys."""
+
+        return self._to_flat_dict()
+
     def with_overrides(self, **overrides: Any) -> "SnakeConfig":
         """Return a re-validated config with flat-key overrides applied."""
 

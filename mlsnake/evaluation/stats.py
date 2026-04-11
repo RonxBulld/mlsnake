@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import json
+import os
+
 import numpy as np
 
 
@@ -11,15 +14,16 @@ def safe_stats(xs: list[float]) -> tuple[float, float, float, float]:
     return float(arr.mean()), float(arr.min()), float(arr.max()), float(arr.std(ddof=0))
 
 
-def summarize_and_print(
+def build_summary(
     *,
     episodes: int,
     foods: list[int],
     lengths: list[int],
     returns: list[float],
     reasons: list[str],
-) -> None:
-    """Print evaluation summary metrics with reason counts."""
+) -> dict[str, object]:
+    """Build a structured evaluation summary for printing and export."""
+
     avg_foods, min_foods, max_foods, std_foods = safe_stats(foods)
     avg_len, min_len, max_len, std_len = safe_stats(lengths)
     avg_ret, min_ret, max_ret, std_ret = safe_stats(returns)
@@ -28,20 +32,86 @@ def summarize_and_print(
     for reason in reasons:
         reason_counts[reason] = reason_counts.get(reason, 0) + 1
 
+    return {
+        "episodes": int(episodes),
+        "foods": {
+            "avg": float(avg_foods),
+            "min": float(min_foods),
+            "max": float(max_foods),
+            "std": float(std_foods),
+        },
+        "lengths": {
+            "avg": float(avg_len),
+            "min": float(min_len),
+            "max": float(max_len),
+            "std": float(std_len),
+        },
+        "returns": {
+            "avg": float(avg_ret),
+            "min": float(min_ret),
+            "max": float(max_ret),
+            "std": float(std_ret),
+        },
+        "reasons": dict(sorted(reason_counts.items())),
+    }
+
+
+def print_summary(summary: dict[str, object]) -> None:
+    """Render an evaluation summary using the existing terminal format."""
+
+    foods = summary["foods"]
+    lengths = summary["lengths"]
+    returns = summary["returns"]
+    reason_counts = summary["reasons"]
+
     print("\n==== Evaluation Summary ====")
-    print(f"Episodes            : {episodes}")
+    print(f"Episodes            : {int(summary['episodes'])}")
     print(
-        f"Foods per episode   : avg={avg_foods:.2f}, min={min_foods}, "
-        f"max={max_foods}, std={std_foods:.2f}"
+        f"Foods per episode   : avg={float(foods['avg']):.2f}, min={float(foods['min']):.0f}, "
+        f"max={float(foods['max']):.0f}, std={float(foods['std']):.2f}"
     )
     print(
-        f"Steps per episode   : avg={avg_len:.1f}, min={min_len}, "
-        f"max={max_len}, std={std_len:.1f}"
+        f"Steps per episode   : avg={float(lengths['avg']):.1f}, min={float(lengths['min']):.0f}, "
+        f"max={float(lengths['max']):.0f}, std={float(lengths['std']):.1f}"
     )
     print(
-        f"Total return        : avg={avg_ret:.3f}, min={min_ret:.3f}, "
-        f"max={max_ret:.3f}, std={std_ret:.3f}"
+        f"Total return        : avg={float(returns['avg']):.3f}, min={float(returns['min']):.3f}, "
+        f"max={float(returns['max']):.3f}, std={float(returns['std']):.3f}"
     )
     print("End reasons         :")
-    for reason, count in sorted(reason_counts.items(), key=lambda item: (-item[1], item[0])):
+    for reason, count in sorted(
+        dict(reason_counts).items(),
+        key=lambda item: (-item[1], item[0]),
+    ):
         print(f"  - {reason}: {count}")
+
+
+def save_summary_json(summary: dict[str, object], output_path: str) -> str:
+    """Persist an evaluation summary as JSON for experiment comparison."""
+
+    os.makedirs(os.path.dirname(output_path), exist_ok=True)
+    with open(output_path, "w", encoding="utf-8") as handle:
+        json.dump(summary, handle, indent=2, ensure_ascii=False)
+    print(f"Evaluation summary saved to: {output_path}")
+    return output_path
+
+
+def summarize_and_print(
+    *,
+    episodes: int,
+    foods: list[int],
+    lengths: list[int],
+    returns: list[float],
+    reasons: list[str],
+) -> dict[str, object]:
+    """Print evaluation summary metrics and return the structured payload."""
+
+    summary = build_summary(
+        episodes=episodes,
+        foods=foods,
+        lengths=lengths,
+        returns=returns,
+        reasons=reasons,
+    )
+    print_summary(summary)
+    return summary

@@ -49,17 +49,39 @@ def test_early_late_split_counts():
 def test_append_suggestions_prefers_tau_for_soft_updates():
     lines: list[str] = []
     rewards = [float(i) for i in range(200)] + [200.0] * 200
-    _append_suggestions(lines, rewards, {"target_update_type": "soft"})
+    _append_suggestions(
+        lines,
+        rewards,
+        {"target_update_type": "soft", "target_tau": 0.0025, "gamma": 0.97},
+    )
     joined = "\n".join(lines)
-    assert "target_tau" in joined
+    assert "target_tau=0.0025" in joined
+    assert "gamma=0.97" in joined
     assert "sync_frequency" not in joined
-
 
 
 def test_append_suggestions_prefers_sync_frequency_for_hard_updates():
     lines: list[str] = []
     rewards = [float(i) for i in range(200)] + [200.0] * 200
-    _append_suggestions(lines, rewards, {"target_update_type": "hard"})
+    _append_suggestions(lines, rewards, {"target_update_type": "hard", "sync_frequency": 750})
     joined = "\n".join(lines)
-    assert "sync_frequency" in joined
+    assert "sync_frequency=750" in joined
     assert "target_tau" not in joined
+
+
+def test_append_suggestions_uses_actual_stability_config_values():
+    lines: list[str] = []
+    rewards = [0.0] * 200 + [100.0] * 10 + [0.0] * 190
+    _append_suggestions(
+        lines,
+        rewards,
+        {
+            "batch_size": 3072,
+            "grad_clip_norm": 0.3,
+            "buffer_size": 500000,
+        },
+    )
+    joined = "\n".join(lines)
+    assert "batch_size=3072" in joined
+    assert "grad_clip_norm=0.3" in joined
+    assert "buffer_size=500000" in joined

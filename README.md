@@ -132,6 +132,8 @@ flowchart TD
 - TensorBoard 标量：`loss/td_loss`、`q/means`、`episode/foods`、`charts/epsilon` 等。
 - 离线 PNG：`food_curve.png`、`snake_rewards_final.png`。
 - 训练后分析：`python3 analyze_training_results.py logs/snake_dqn` 或 `python3 -m mlsnake analyze logs/snake_dqn`。
+- 结构化评估摘要：`python3 -m mlsnake eval --config <cfg> --model <pth> --summary-json /tmp/mlsnake/eval_summary.json`
+- 多实验对比：`python3 compare_tuning_runs.py <exp1_analysis_dir> <exp2_analysis_dir> -o /tmp/mlsnake/experiment_comparison.md`
 
 ## 测试
 

@@ -2,7 +2,7 @@ import numpy as np
 import torch
 
 from mlsnake.evaluation.policy import choose_action, qrdqn_values
-from mlsnake.evaluation.stats import safe_stats
+from mlsnake.evaluation.stats import build_summary, safe_stats, save_summary_json
 
 
 class _DummyActionSpace:
@@ -33,6 +33,42 @@ def test_safe_stats_returns_expected_tuple():
     assert min_v == 1.0
     assert max_v == 3.0
     assert np.isclose(std, np.std([1.0, 2.0, 3.0], ddof=0))
+
+
+def test_build_summary_counts_reasons_and_metrics():
+    summary = build_summary(
+        episodes=4,
+        foods=[1, 3, 2, 4],
+        lengths=[10, 12, 8, 16],
+        returns=[1.0, 2.0, 1.5, 2.5],
+        reasons=["hit_wall", "starvation", "hit_wall", "time_limit"],
+    )
+
+    assert summary["episodes"] == 4
+    assert summary["foods"]["avg"] == 2.5
+    assert summary["lengths"]["max"] == 16.0
+    assert summary["returns"]["min"] == 1.0
+    assert summary["reasons"]["hit_wall"] == 2
+    assert summary["reasons"]["starvation"] == 1
+
+
+def test_save_summary_json_persists_payload(tmp_path):
+    summary = build_summary(
+        episodes=2,
+        foods=[2, 4],
+        lengths=[20, 22],
+        returns=[3.5, 4.5],
+        reasons=["hit_self", "time_limit"],
+    )
+    output_path = tmp_path / "eval_summary.json"
+
+    saved = save_summary_json(summary, str(output_path))
+
+    assert saved == str(output_path)
+    assert output_path.exists()
+    text = output_path.read_text(encoding="utf-8")
+    assert "\"episodes\": 2" in text
+    assert "\"hit_self\": 1" in text
 
 
 def test_choose_action_uses_epsilon_sampling_path():

@@ -175,7 +175,16 @@ def _append_suggestions(lines: list[str], rewards: np.ndarray, config: Optional[
     std_reward = np.std(rewards)
     mean_reward = np.mean(rewards)
     cv = std_reward / (abs(mean_reward) + 1e-8)
-    target_update_type = str((config or {}).get("target_update_type", "soft")).lower()
+    cfg = config or {}
+    target_update_type = str(cfg.get("target_update_type", "soft")).lower()
+    start_greedy = float(cfg.get("start_greedy", 1.0))
+    decay_step_greedy = int(cfg.get("decay_step_greedy", 50_000))
+    gamma = float(cfg.get("gamma", 0.99))
+    target_tau = float(cfg.get("target_tau", 0.0015))
+    sync_frequency = int(cfg.get("sync_frequency", 500))
+    batch_size = int(cfg.get("batch_size", 256))
+    grad_clip_norm = float(cfg.get("grad_clip_norm", 0.3))
+    buffer_size = int(cfg.get("buffer_size", 50_000))
 
     split_analysis = analyze_early_late_split(list(rewards), 0.2)
     max_trend = analyze_max_score_trend(list(rewards))
@@ -186,7 +195,10 @@ def _append_suggestions(lines: list[str], rewards: np.ndarray, config: Optional[
         early_to_late_ratio = (split_analysis["late_mean"] - early_mean) / (abs(early_mean) + 1e-8)
         if early_mean < 0 and early_to_late_ratio < 5.0:
             suggestions.append("### 5.1 针对前20%得分上升过慢的建议\n")
-            suggestions.append("- **增加初始探索**: 考虑提高 `start_greedy` 值（当前1.0），或延长 `decay_step_greedy`（当前50000），让模型在早期有更多探索机会")
+            suggestions.append(
+                f"- **增加初始探索**: 可考虑提高 `start_greedy` 值（当前{start_greedy:.3f}），"
+                f"或延长 `decay_step_greedy`（当前{decay_step_greedy}），让模型在早期有更多探索机会"
+            )
             suggestions.append("- **调整学习率**: 考虑在训练初期使用更高的学习率，或使用学习率调度器（如warmup）")
             suggestions.append("- **改进奖励函数**: 在早期给予更多正向反馈，例如增加基础奖励或减少步进惩罚")
             suggestions.append("- **使用课程学习**: 从简单场景开始训练，逐步增加难度")
@@ -202,21 +214,35 @@ def _append_suggestions(lines: list[str], rewards: np.ndarray, config: Optional[
                 suggestions.append("### 5.2 针对后80%最高得分提升放缓的建议\n")
                 suggestions.append("- **增加网络容量**: 考虑增加CNN滤波器数量或全连接层大小，提高模型表达能力")
                 if target_update_type == "soft":
-                    suggestions.append("- **调整软更新系数**: 当前 `target_tau` 影响目标网络跟随速度，可尝试更小的值（如0.0015）以增强稳定性")
+                    suggestions.append(
+                        f"- **调整软更新系数**: 当前 `target_tau={target_tau}` 会影响目标网络跟随速度，"
+                        "可尝试更小的值以增强稳定性"
+                    )
                 else:
-                    suggestions.append("- **调整目标网络同步频率**: 当前 `sync_frequency` 可尝试更频繁的同步（如250）")
+                    suggestions.append(
+                        f"- **调整目标网络同步频率**: 当前 `sync_frequency={sync_frequency}`，"
+                        "可尝试更频繁的同步（如减半）"
+                    )
                 suggestions.append("- **使用优先级经验回放**: 优先学习高奖励的样本，提高学习效率")
                 suggestions.append("- **尝试更高级的算法**: 考虑使用Double DQN、Dueling DQN或Rainbow DQN等改进算法")
-                suggestions.append("- **调整折扣因子**: 当前 `gamma=0.99`，可以尝试稍微降低（如0.95）以更关注短期奖励")
+                suggestions.append(
+                    f"- **调整折扣因子**: 当前 `gamma={gamma}`，可以尝试稍微降低以更关注短期奖励"
+                )
                 suggestions.append("")
 
     if cv > 1.0:
         suggestions.append("### 5.3 针对得分波动巨大的建议\n")
         suggestions.append("- **调整奖励尺度**: 适当缩放/裁剪奖励，减小方差（例如增大食物奖励，减小死亡惩罚）")
-        suggestions.append("- **减小批次大小**: 当前 `batch_size=512` 较大，可以尝试减小（如256）以提高训练稳定性")
-        suggestions.append("- **增加梯度裁剪**: 当前 `grad_clip_norm=0.5`，可以尝试更严格的值（如0.3）")
+        suggestions.append(
+            f"- **减小批次大小**: 当前 `batch_size={batch_size}`，如显存与吞吐允许，可尝试更小的批次以提高训练稳定性"
+        )
+        suggestions.append(
+            f"- **增加梯度裁剪**: 当前 `grad_clip_norm={grad_clip_norm}`，可以尝试更严格的阈值来压低波动"
+        )
         suggestions.append("- **使用更稳定的优化器**: 考虑使用AdamW替代Adam，或降低学习率")
-        suggestions.append("- **增加经验回放缓冲区**: 当前 `buffer_size=5000`，可以增大（如10000）以提供更稳定的样本分布")
+        suggestions.append(
+            f"- **增加经验回放缓冲区**: 当前 `buffer_size={buffer_size}`，可评估是否继续增大以提供更稳定的样本分布"
+        )
         suggestions.append("- **调整奖励函数**: 减少奖励的极端值，使用更平滑的奖励设计")
         suggestions.append("")
 

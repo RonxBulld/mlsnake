@@ -120,6 +120,8 @@ MLSnake 项目指南
   - 探索：`charts/epsilon`。
 - 离线 PNG：`food_curve.png`、`snake_rewards_final.png`。
 - 训练后分析：`python3 analyze_training_results.py logs/snake_dqn` 或 `python3 -m mlsnake analyze logs/snake_dqn`。
+- 结构化评估摘要：`python3 -m mlsnake eval --config <cfg> --model <pth> --summary-json <path>.json`
+- 多实验对比：`python3 compare_tuning_runs.py <exp1_analysis_dir> <exp2_analysis_dir> -o <path>.md`
 - 训练中自动更新曲线由 `training` observer 驱动，而不是 `env.step()` 内部直接写文件。
 
 测试

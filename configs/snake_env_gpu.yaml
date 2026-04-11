@@ -35,10 +35,12 @@ distance_coef: 0.02            # 塑形系数k（靠近每格约+0.02）
 shape_gamma: 0.99              # 塑形折扣（建议与训练γ一致或接近）
 food_speed_bonus_c: 0.3        # 速度加成权重c（略降，减弱极端快吃局的超高奖励）
 food_speed_bonus_T: 50         # 速度加成时间窗口T（步），T内越快吃加成越高
-shape_anneal_from_steps: 500000      # 塑形退火起点：延迟到50万步，让distance shaping辅助更长的学习期
-shape_anneal_duration_steps: 2000000  # 塑形线性退火：在200万步内逐渐退完，覆盖训练前10-30%
-speed_anneal_from_steps: 500000      # 速度加成退火起点：与塑形同步
-speed_anneal_duration_steps: 2000000  # 速度加成退火时长：同上
+# 2026-04-11 调优：延长 shaping/speed bonus 退火窗口，在 500k-step smoke run 中
+# 获得了接近最优的 greedy foods 均值，同时比更激进的 target_tau 方案更稳定。
+shape_anneal_from_steps: 1000000      # 延迟到 100 万步再退火，保留更长的密集导航信号
+shape_anneal_duration_steps: 3000000  # 线性退火 300 万步，避免 shaping 在中前期退得过快
+speed_anneal_from_steps: 1000000      # 速度加成与 shaping 同步退火
+speed_anneal_duration_steps: 3000000  # 更长退火窗口，减少后期行为突变
 max_starvation_steps: 200            # 未吃到食物判定"饿死"的步数阈值
 
 # DQN model
@@ -101,6 +103,8 @@ PER_alpha: 0.7
 PER_beta0: 0.6
 PER_beta_steps: 800000
 target_update_type: "soft"
+# 500k-step smoke: `target_tau=0.0010` 可进一步抬高 greedy foods 均值，
+# 但 starvation 比例也明显升高；默认保留更稳的 0.0015。
 target_tau: 0.0015
 target_tau_warmup_value: 0.01
 target_tau_warmup_steps: 200000

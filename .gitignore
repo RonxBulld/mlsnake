@@ -163,7 +163,10 @@ dmypy.json
 # =============================================
 # AI / Agent Tool Working Directories
 # =============================================
+.claude/
+.codex/
 .claude-flow/
+.serena/
 .swarm/
 .kiro/
 

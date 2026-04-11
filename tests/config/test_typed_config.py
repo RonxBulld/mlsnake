@@ -111,6 +111,18 @@ def test_with_overrides_revalidates_updates() -> None:
         config.with_overrides(frame_stack=0)
 
 
+def test_flatten_round_trips_typed_sections_back_to_flat_keys() -> None:
+    config = parse_config(_valid_flat_config())
+
+    flat = config.flatten()
+
+    assert flat["batch_size"] == 64
+    assert flat["buffer_size"] == 512
+    assert flat["target_tau"] == pytest.approx(0.01)
+    assert flat["PER_alpha"] == pytest.approx(0.6)
+    assert flat["log_dir"] == "./logs/demo/"
+
+
 @pytest.mark.parametrize(
     "config_name, expected_frame_stack",
     [

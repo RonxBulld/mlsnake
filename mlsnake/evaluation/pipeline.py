@@ -13,7 +13,7 @@ from mlsnake.env import SnakeEnv, SnakeEnvSettings
 from mlsnake.utils.runtime import select_device, set_global_seeds
 
 from .policy import choose_action
-from .stats import summarize_and_print
+from .stats import save_summary_json, summarize_and_print
 
 
 def evaluate(
@@ -28,7 +28,8 @@ def evaluate(
     seed: int | None = None,
     algo: str | None = None,
     cvar_alpha: float | None = None,
-) -> None:
+    summary_json_path: str | None = None,
+) -> dict[str, object]:
     """Run model evaluation loop and print summary metrics."""
     config = load_config(cfg_path)
     cfg_overrides: dict[str, Any] = {}
@@ -128,13 +129,16 @@ def evaluate(
             f"foods={score} | steps={ep_len} | return={ep_return:.3f} | reason={reason}"
         )
 
-    summarize_and_print(
+    summary = summarize_and_print(
         episodes=episodes,
         foods=foods,
         lengths=lengths,
         returns=returns,
         reasons=reasons,
     )
+    if summary_json_path:
+        save_summary_json(summary, summary_json_path)
+    return summary
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -199,6 +203,12 @@ def _build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Evaluation seed. Default: use 'seed' from config.",
     )
+    parser.add_argument(
+        "--summary-json",
+        type=str,
+        default=None,
+        help="Optional path to save structured evaluation summary JSON.",
+    )
     return parser
 
 
@@ -222,4 +232,5 @@ def eval_main(argv: list[str] | None = None, *, script_file: str | None = None) 
         seed=args.seed,
         algo=args.algo,
         cvar_alpha=args.cvar_alpha,
+        summary_json_path=args.summary_json,
     )
