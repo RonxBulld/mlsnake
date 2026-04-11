@@ -227,6 +227,15 @@ class SnakeEnv(SnakeStatsMixin, SnakeRenderMixin, gym.Env):
         r_shape = float(reward_parts["shape"])
         r_step = float(reward_parts["step"])
         r_death = float(reward_parts["death"])
+        breakdown = self.reward_shaper.finalize_episode_reward(
+            base_reward=float(reward),
+            ep_len=int(self._current_step),
+            foods_this_ep=int(self.score),
+            reason=reason,
+            global_step=int(self.global_steps),
+        ) if (terminated or truncated) else None
+        if breakdown is not None:
+            reward = float(breakdown.final_total)
 
         self.state = new_state
         self.direction = new_dir
@@ -256,6 +265,8 @@ class SnakeEnv(SnakeStatsMixin, SnakeRenderMixin, gym.Env):
             "r_shape": float(r_shape),
             "r_step": float(r_step),
             "r_death": float(r_death),
+            "r_short": float(breakdown.episode_short_penalty) if breakdown is not None else 0.0,
+            "r_starvation_extra": float(breakdown.episode_starvation_penalty) if breakdown is not None else 0.0,
             "shape_factor": float(shape_factor),
             "speed_factor": float(speed_factor),
         }

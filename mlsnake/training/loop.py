@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from mlsnake.training.runners.gpu_vector import train_gpu_vector_env
 from mlsnake.training.runners.single import train_single_env
 from mlsnake.training.runners.vector import train_vector_env
 
@@ -29,12 +30,24 @@ def run_training_loop(
         )
         return
 
+    backend = str(agent.config.vector.vector_backend).lower()
+    if backend == "gpu":
+        train_gpu_vector_env(
+            agent,
+            env,
+            total_env_steps,
+            num_envs=num_envs,
+            progress_callback=progress_callback,
+            progress_interval=progress_interval,
+        )
+        return
+
     train_vector_env(
         agent,
         env,
         total_env_steps,
         num_envs=num_envs,
-        backend=str(agent.config.vector.vector_backend).lower(),
+        backend=backend,
         shared_memory=bool(agent.config.vector.vector_shared_memory),
         progress_callback=progress_callback,
         progress_interval=progress_interval,

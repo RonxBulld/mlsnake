@@ -86,7 +86,7 @@ Complete reference for `configs/snake_env_default.yaml` parameters.
 
 - `PER_alpha`: Priority exponent (0=uniform, 1=full prioritization)
 - `PER_beta0`: Initial importance sampling weight
-- `PER_beta_steps`: Steps to anneal beta to 1.0
+- `PER_beta_steps`: Replay sample/learn calls to anneal beta to 1.0
 - `recency_bias`: Bias toward recent samples [0, 1]
 - `recency_power`: Power for recency weighting
 

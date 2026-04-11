@@ -6,6 +6,7 @@ import time
 from typing import Any
 
 from mlsnake.training.progress import emit_episode_end_progress, emit_step_progress
+from mlsnake.training.stop_event import _stop_event
 from mlsnake.training.runners.nstep import _NStepAdder, _StepItem
 
 
@@ -28,6 +29,8 @@ def train_single_env(
     start_t = time.perf_counter()
 
     while int(agent.global_step) < int(total_env_steps):
+        if _stop_event.is_set():  # SIGTERM received — exit cleanly
+            break
         action = int(agent.act(obs))
         next_obs, reward, terminated, truncated, info = env.step(action)
 
@@ -42,21 +45,6 @@ def train_single_env(
         ep_reward += base_reward
 
         shaped_reward = base_reward
-        if episode_end:
-            try:
-                reason = info.get("reason", None)
-            except Exception:
-                reason = None
-            shaped_reward = float(
-                agent._apply_episode_end_shaping(
-                    base_reward,
-                    ep_len=int(ep_len),
-                    foods_this_ep=int(foods_this_ep),
-                    ep_reward=float(ep_reward),
-                    reason=reason,
-                )
-            )
-            ep_reward += float(shaped_reward - base_reward)
 
         for tr in nstep.push(
             _StepItem(

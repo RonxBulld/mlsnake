@@ -11,7 +11,7 @@ import torch.nn as nn
 from mlsnake.config.schema import AgentConfig, RuntimeConfig, SnakeConfig
 from mlsnake.config.schedules import Schedule, constant_schedule, linear_schedule
 from mlsnake.models import DuelingDQN
-from mlsnake.replay import PrioritizedReplayBuffer
+from mlsnake.replay import GPUReplayBuffer, PrioritizedReplayBuffer
 
 from .learning import _DqnLearningMixin
 
@@ -157,17 +157,34 @@ class SnakePerDuelingDDQNAgent(_DqnLearningMixin):
                 self.tau_warmup_value = None
 
         self.batch_size = int(self.agent_config.batch_size)
-        self.buffer = PrioritizedReplayBuffer(
-            capacity=int(self.agent_config.buffer_size),
-            obs_shape=(c, h, w),
-            alpha=float(self.agent_config.per_alpha),
-            beta0=float(self.agent_config.per_beta0),
-            beta_steps=int(self.agent_config.per_beta_steps),
-            dtype=np.uint8,
-            recency_bias=float(self.agent_config.recency_bias),
-            recency_power=float(self.agent_config.recency_power),
-            logger=logger,
-        )
+        self.use_gpu_replay = str(self.config.vector.vector_backend).lower() == "gpu"
+        if self.use_gpu_replay:
+            # The GPU vector runner inserts full tensor batches, so it can keep
+            # replay storage on the same device as the policy network.
+            # PER parameters are shared with the CPU buffer config.
+            self.buffer = GPUReplayBuffer(
+                capacity=int(self.agent_config.buffer_size),
+                obs_shape=(c, h, w),
+                device=self.device,
+                dtype=torch.uint8,
+                per_alpha=float(self.agent_config.per_alpha),
+                per_beta0=float(self.agent_config.per_beta0),
+                per_beta_steps=int(self.agent_config.per_beta_steps),
+                recency_bias=float(self.agent_config.recency_bias),
+                recency_power=float(self.agent_config.recency_power),
+            )
+        else:
+            self.buffer = PrioritizedReplayBuffer(
+                capacity=int(self.agent_config.buffer_size),
+                obs_shape=(c, h, w),
+                alpha=float(self.agent_config.per_alpha),
+                beta0=float(self.agent_config.per_beta0),
+                beta_steps=int(self.agent_config.per_beta_steps),
+                dtype=np.uint8,
+                recency_bias=float(self.agent_config.recency_bias),
+                recency_power=float(self.agent_config.recency_power),
+                logger=logger,
+            )
 
         eps_start = float(self.agent_config.start_greedy)
         eps_end = float(self.agent_config.end_greedy)
@@ -180,12 +197,6 @@ class SnakePerDuelingDDQNAgent(_DqnLearningMixin):
         )
 
         self.n_step = int(max(1, self.agent_config.n_step))
-
-        self.short_ep_min_len = int(self.agent_config.short_ep_min_len)
-        self.short_ep_penalty = float(self.agent_config.short_ep_penalty)
-        self.short_ep_from_steps = int(self.agent_config.short_ep_from_steps)
-        self.starv_extra_penalty = float(self.agent_config.starvation_extra_penalty)
-        self.starv_extra_from_steps = int(self.agent_config.starvation_extra_from_steps)
 
         self.training_frequency = int(self.agent_config.training_frequency)
         self.start_training = int(self.agent_config.start_training)
@@ -239,32 +250,4 @@ class SnakePerDuelingDDQNAgent(_DqnLearningMixin):
             return float(self.tau_warmup_value)
         return float(self.tau)
 
-    def _apply_episode_end_shaping(
-        self,
-        base_reward: float,
-        *,
-        ep_len: int,
-        foods_this_ep: int,
-        ep_reward: float,
-        reason: Optional[str],
-    ) -> float:
-        r = float(base_reward)
-        gs = int(self.global_step)
 
-        if (
-            self.short_ep_min_len > 0
-            and self.short_ep_penalty != 0.0
-            and gs >= int(self.short_ep_from_steps)
-        ):
-            if int(ep_len) < int(self.short_ep_min_len) and int(foods_this_ep) <= 0:
-                r += float(self.short_ep_penalty)
-
-        if (
-            self.starv_extra_penalty != 0.0
-            and gs >= int(self.starv_extra_from_steps)
-            and isinstance(reason, str)
-            and reason == "starvation"
-        ):
-            r += float(self.starv_extra_penalty)
-
-        return float(r)

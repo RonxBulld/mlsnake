@@ -9,6 +9,7 @@ import numpy as np
 
 from mlsnake.env import SnakeEnvSettings
 from mlsnake.training.progress import emit_episode_end_progress, emit_step_progress
+from mlsnake.training.stop_event import _stop_event
 from mlsnake.training.runners.nstep import _NStepAdder, _StepItem
 from mlsnake.training.runners.vector_info import (
     _extract_ate_food,
@@ -89,6 +90,8 @@ def train_vector_env(
 
     try:
         while int(agent.global_step) < int(total_env_steps):
+            if _stop_event.is_set():  # SIGTERM received — exit cleanly
+                break
             actions = _act_batch(obs)
             next_obs, rewards, terms, truncs, infos = venv.step(actions)
 
@@ -110,16 +113,6 @@ def train_vector_env(
                 end_reason = None
                 if bool(episode_ends[i]):
                     end_reason = _extract_end_reason(infos, i)
-                    shaped_reward = float(
-                        agent._apply_episode_end_shaping(
-                            base_reward,
-                            ep_len=int(ep_lengths[i]),
-                            foods_this_ep=int(ep_foods[i]),
-                            ep_reward=float(ep_rewards[i]),
-                            reason=end_reason,
-                        )
-                    )
-                    ep_rewards[i] += float(shaped_reward - base_reward)
 
                 next_obs_for_buffer = next_obs[i]
                 if (not time_limit_is_terminal) and bool(episode_ends[i]) and (

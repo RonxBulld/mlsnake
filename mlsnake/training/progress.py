@@ -12,6 +12,62 @@ from mlsnake.utils.timing import format_duration
 ProgressCallback = Optional[Callable[[Dict[str, Any]], None]]
 
 
+class SPSEstimator:
+    """EMA-based SPS tracker for stable ETA estimates.
+
+    Cumulative average (global_step / elapsed) is polluted by:
+      - pre-training fast phase (no learn steps → inflated SPS)
+      - blocking operations (visualizer, matplotlib → deflated SPS)
+    This class uses exponential moving average over interval SPS
+    samples, converging to the true learning-phase SPS within a
+    few updates after phase transitions.
+
+    Usage: create one per training run, call update() wherever
+    emit_step_progress / emit_episode_end_progress compute SPS.
+    """
+
+    def __init__(self, alpha: float = 0.15, warmup: int = 3) -> None:
+        # alpha: EMA smoothing factor (higher = faster adaptation)
+        self._alpha = alpha
+        # warmup: number of samples before switching from cumulative to EMA
+        self._warmup = warmup
+        self._prev_step: int = 0
+        self._prev_time: float = 0.0
+        self._ema_sps: float = 0.0
+        self._n: int = 0
+
+    def update(self, global_step: int, elapsed: float) -> float:
+        """Record a sample and return the smoothed SPS estimate."""
+        step = int(global_step)
+        if self._n == 0:
+            # First call: seed with cumulative average
+            self._prev_step = step
+            self._prev_time = elapsed
+            self._n = 1
+            self._ema_sps = float(step) / max(1e-6, elapsed)
+            return self._ema_sps
+
+        dt = elapsed - self._prev_time
+        ds = step - self._prev_step
+        self._prev_step = step
+        self._prev_time = elapsed
+        self._n += 1
+
+        if dt < 0.05:
+            # Interval too short for a meaningful sample, return last
+            return max(1.0, self._ema_sps)
+
+        instant = float(ds) / dt
+
+        if self._n <= self._warmup:
+            # During warmup, use cumulative mean (more stable)
+            self._ema_sps = float(step) / max(1e-6, elapsed)
+        else:
+            self._ema_sps += self._alpha * (instant - self._ema_sps)
+
+        return max(1.0, self._ema_sps)
+
+
 def _build_progress_payload(
     agent: Any,
     *,
@@ -59,13 +115,17 @@ def emit_step_progress(
     foods_this_ep: int,
     ep_len: int,
     ep_return: float,
+    sps_estimator: SPSEstimator | None = None,
 ) -> None:
     """Emit a step-level training progress event."""
 
     if progress_callback is None:
         return
     elapsed = max(1e-6, time.perf_counter() - start_t)
-    sps = float(agent.global_step) / elapsed
+    if sps_estimator is not None:
+        sps = sps_estimator.update(int(agent.global_step), elapsed)
+    else:
+        sps = float(agent.global_step) / elapsed
     remaining = max(0, int(total_env_steps) - int(agent.global_step))
     eta_sec = float(remaining) / max(1e-6, sps)
     try:
@@ -97,13 +157,17 @@ def emit_episode_end_progress(
     ep_return: float,
     end_reason: Any,
     max_foods_ever: int,
+    sps_estimator: SPSEstimator | None = None,
 ) -> None:
     """Emit an episode-end training progress event."""
 
     if progress_callback is None:
         return
     elapsed = max(1e-6, time.perf_counter() - start_t)
-    sps = float(agent.global_step) / elapsed
+    if sps_estimator is not None:
+        sps = sps_estimator.update(int(agent.global_step), elapsed)
+    else:
+        sps = float(agent.global_step) / elapsed
     remaining = max(0, int(total_env_steps) - int(agent.global_step))
     eta_sec = float(remaining) / max(1e-6, sps)
     try:

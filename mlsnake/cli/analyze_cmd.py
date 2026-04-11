@@ -35,7 +35,7 @@ def run(argv: list[str], *, script_file: str | None = None) -> None:
     parser.add_argument(
         "--config",
         default=None,
-        help="YAML 配置文件路径（默认: configs/snake_env_default.yaml）",
+        help="本次分析对应的 YAML 配置文件路径（默认: 不自动猜测，避免误报）",
     )
     args = parser.parse_args(argv)
 

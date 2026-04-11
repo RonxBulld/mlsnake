@@ -126,17 +126,17 @@ class SnakePerQRDQNAgent(SnakePerDuelingDDQNAgent):
             return q
 
     def _learn_step(self) -> None:
-        batch = self.buffer.sample(int(self.batch_size))
+        batch = self._prepare_replay_batch(self.buffer.sample(int(self.batch_size)))
 
         self._maybe_reset_noise()
 
-        obs = torch.from_numpy(batch["obs"]).to(self.device, non_blocking=True)
-        actions = torch.from_numpy(batch["actions"]).to(self.device, non_blocking=True)
-        next_obs = torch.from_numpy(batch["obs_next"]).to(self.device, non_blocking=True)
-        rewards = torch.from_numpy(batch["rewards"]).to(self.device, non_blocking=True)
-        dones = torch.from_numpy(batch["terminals"]).to(self.device, non_blocking=True).float()
-        discounts = torch.from_numpy(batch["discounts"]).to(self.device, non_blocking=True)
-        weights = torch.from_numpy(batch["weights"]).to(self.device, non_blocking=True)
+        obs = batch["obs"]
+        actions = batch["actions"]
+        next_obs = batch["obs_next"]
+        rewards = batch["rewards"]
+        dones = batch["terminals"].float()
+        discounts = batch["discounts"]
+        weights = batch["weights"]
         indices = batch["indices"]
 
         taus = self._get_taus()
@@ -187,8 +187,7 @@ class SnakePerQRDQNAgent(SnakePerDuelingDDQNAgent):
 
         lr = self._apply_optimizer_step(loss)
 
-        td_np = td.detach().abs().float().cpu().numpy()
-        self.buffer.update_priorities(indices, td_np)
+        self._update_buffer_priorities(indices, td)
 
         if bool(self.soft):
             self._soft_update()

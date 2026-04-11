@@ -106,6 +106,7 @@ recency_power: 1.0
 
 # Vectorized env (GPU-friendly defaults)
 num_envs: 16
+# "async" = Gym AsyncVectorEnv, "sync" = SyncVectorEnv, "gpu" = TensorSnakeEnv on torch device
 vector_backend: "async"
 vector_shared_memory: true
 

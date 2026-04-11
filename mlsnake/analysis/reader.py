@@ -31,7 +31,7 @@ def read_tensorboard_events(log_dir: str) -> Dict[str, List[Tuple[float, float]]
 
     try:
         if EventAccumulator is not None:
-            ea = EventAccumulator(log_dir)
+            ea = EventAccumulator(log_dir, size_guidance={"scalars": 0})
             ea.Reload()
 
             scalar_tags = ea.Tags()["scalars"]

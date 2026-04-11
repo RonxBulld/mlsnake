@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import signal
 import sys
 
 from mlsnake.agents.factory import build_agent
@@ -12,13 +13,45 @@ from mlsnake.utils.logging import build_logger
 from mlsnake.utils.matplotlib_setup import setup_headless_matplotlib
 from mlsnake.utils.runtime import configure_torch_threads, set_global_seeds
 
-from .io_helpers import make_tui_viewer, plot_final_curves, print_training_header, save_model
+from .io_helpers import (
+    make_tui_viewer,
+    plot_final_curves,
+    print_training_header,
+    save_model,
+    save_run_config_snapshot,
+)
 from .loop import run_training_loop
 from .progress import TrainProgressReporter
+from .stop_event import _stop_event
 
 
 def run_training(cfg_path: str, *, script_file: str | None = None) -> None:
     """Run training pipeline from a resolved config file path."""
+    # Register SIGTERM/SIGINT handlers so both `timeout` and Ctrl+C trigger a
+    # clean exit.  Runners check _stop_event each step and break normally, so
+    # save_model() is still reached.  A second Ctrl+C restores default behavior
+    # and raises KeyboardInterrupt for an immediate forced exit.
+    _stop_event.clear()
+    _sigint_count = 0  # tracks consecutive Ctrl+C presses
+
+    def _sigterm_handler(signum, frame):  # noqa: ANN001
+        _stop_event.set()
+
+    def _sigint_handler(signum, frame):  # noqa: ANN001
+        nonlocal _sigint_count
+        _sigint_count += 1
+        if _sigint_count >= 2:
+            # Second Ctrl+C: restore default and force-exit immediately.
+            signal.signal(signal.SIGINT, original_sigint)
+            raise KeyboardInterrupt
+        print("\n[训练] 收到 Ctrl+C，正在优雅退出… (再按一次强制退出)")
+        _stop_event.set()
+
+    original_sigterm = signal.getsignal(signal.SIGTERM)
+    original_sigint = signal.getsignal(signal.SIGINT)
+    signal.signal(signal.SIGTERM, _sigterm_handler)
+    signal.signal(signal.SIGINT, _sigint_handler)
+
     setup_headless_matplotlib()
 
     plot_path = default_food_curve_path(script_file)
@@ -44,6 +77,9 @@ def run_training(cfg_path: str, *, script_file: str | None = None) -> None:
         )
 
         num_envs = print_training_header(cfg_path, config, agent, logger, plot_path)
+        snapshot_path = save_run_config_snapshot(cfg_path, logger)
+        if snapshot_path is not None:
+            print(f"运行配置快照已保存至: {snapshot_path}")
 
         from mlsnake.visualization import SnakeTrainingVisualizer
 
@@ -109,6 +145,9 @@ def run_training(cfg_path: str, *, script_file: str | None = None) -> None:
 
         print("训练完成！")
     finally:
+        # Restore original signal handlers before cleanup.
+        signal.signal(signal.SIGTERM, original_sigterm)
+        signal.signal(signal.SIGINT, original_sigint)
         if visualizer is not None:
             try:
                 visualizer.close()

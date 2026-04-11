@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 from typing import Any
 
 from mlsnake.config.env_config import DEFAULT_CONFIG_PATH, FALLBACK_CONFIG_PATH
@@ -20,6 +21,19 @@ def make_tui_viewer(config: SnakeConfig, num_envs: int) -> SnakeTUIViewer | None
     if viewer.enabled:
         print("已启用终端 TUI 观测器：训练过程中将在终端绘制棋盘 + 多通道张量。")
     return viewer
+
+
+def save_run_config_snapshot(cfg_path: str, logger: Any) -> str | None:
+    """Copy the resolved YAML config into the active run log directory."""
+    log_dir = getattr(logger, "log_dir", None)
+    if not log_dir:
+        return None
+    if not os.path.isfile(cfg_path):
+        return None
+
+    dst = os.path.join(log_dir, "run_config.yaml")
+    shutil.copyfile(cfg_path, dst)
+    return dst
 
 
 def print_training_header(

@@ -85,10 +85,11 @@ class PrioritizedReplayBuffer:
         return 1.0 + self.recency_bias * (2.0 * r - 1.0)
 
     def _beta(self) -> float:
-        # Linear schedule from beta0 to 1.0 over beta_steps.
-        self._beta_calls += 1
+        # Linear schedule from beta0 to 1.0 over beta_steps sample calls.
         t = min(1.0, self._beta_calls / float(self.beta_steps))
-        return (1.0 - t) * self.beta0 + t * 1.0
+        beta = (1.0 - t) * self.beta0 + t * 1.0
+        self._beta_calls += 1
+        return beta
 
     def add(self, tr: Transition) -> int:
         i = self.pos

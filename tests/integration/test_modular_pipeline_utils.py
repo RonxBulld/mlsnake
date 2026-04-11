@@ -57,6 +57,17 @@ def test_resolve_train_config_path_uses_fallback_when_default_missing(tmp_path, 
     assert resolved == str(fallback_cfg)
 
 
+def test_resolve_train_config_path_cli_overrides_project_default(tmp_path, monkeypatch):
+    """argv[1] should override the project-root default config."""
+    cli_cfg = tmp_path / "custom.yaml"
+    cli_cfg.write_text("seed: 99\n", encoding="utf-8")
+
+    # Ensure SNAKE_CONFIG is not set so argv[1] decides.
+    monkeypatch.delenv("SNAKE_CONFIG", raising=False)
+    resolved = resolve_train_config_path(["train_snake_dqn.py", str(cli_cfg)])
+    assert resolved == str(cli_cfg)
+
+
 def test_resolve_model_path_uses_project_root_for_relative_dir(tmp_path):
     """Relative model_dir is resolved against project root per plan."""
     from mlsnake.utils.paths import get_project_root

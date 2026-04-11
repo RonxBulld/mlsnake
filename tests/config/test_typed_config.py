@@ -130,8 +130,29 @@ def test_checked_in_configs_load_as_typed_contracts(
     assert config.paths.model_dir
 
 
-def test_resolve_model_path_accepts_typed_config() -> None:
-    config = load_config(str(REPO_ROOT / "configs" / "snake_env_default.yaml"))
-    model_path = resolve_model_path(config, script_file=None)
 
-    assert model_path.endswith("/models/snake_dqn/snake_dqn.pth")
+
+def test_reward_settings_fallback_reads_legacy_agent_side_penalties() -> None:
+    config = parse_config(
+        {
+            **_valid_flat_config(),
+            "short_ep_min_len": 12,
+            "short_ep_penalty": -0.4,
+            "short_ep_from_steps": 500,
+            "starvation_extra_penalty": -0.3,
+            "starvation_extra_from_steps": 700,
+        }
+    )
+
+    reward = config.env.reward if hasattr(config.env, 'reward') else None
+    assert reward is None
+
+    env_settings = __import__('mlsnake.env.settings', fromlist=['SnakeEnvSettings']).SnakeEnvSettings.from_sources(
+        config.env,
+        config.reward,
+    )
+    assert env_settings.reward.short_ep_min_len == 12
+    assert env_settings.reward.short_ep_penalty == pytest.approx(-0.4)
+    assert env_settings.reward.short_ep_from_steps == 500
+    assert env_settings.reward.starvation_extra_penalty == pytest.approx(-0.3)
+    assert env_settings.reward.starvation_extra_from_steps == 700

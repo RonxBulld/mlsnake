@@ -22,6 +22,9 @@ from .stats import (
 
 def _append_config_summary(lines: list[str], config_path: Optional[str]) -> None:
     lines.append("## 1. 训练配置摘要\n")
+    if config_path is None:
+        lines.append("*未提供本次运行对应的 YAML 配置文件；为避免误报，配置摘要已省略。可通过 `--config <path>` 显式提供。*\n")
+        return
     if config_path and os.path.exists(config_path):
         try:
             config = load_config(config_path)
@@ -43,7 +46,7 @@ def _append_config_summary(lines: list[str], config_path: Optional[str]) -> None
         except Exception as exc:
             lines.append(f"*读取配置文件时出错: {exc}*\n")
     else:
-        lines.append("*配置文件未找到*\n")
+        lines.append(f"*配置文件未找到: {config_path}*\n")
 
 
 def _append_end_reason_summary(
@@ -167,11 +170,12 @@ def _append_performance_and_diagnostics(lines: list[str], rewards: np.ndarray) -
             lines.append("✅ **得分波动**: 在可接受范围内\n")
 
 
-def _append_suggestions(lines: list[str], rewards: np.ndarray) -> None:
+def _append_suggestions(lines: list[str], rewards: np.ndarray, config: Optional[dict] = None) -> None:
     lines.append("\n## 5. 改进建议\n")
     std_reward = np.std(rewards)
     mean_reward = np.mean(rewards)
     cv = std_reward / (abs(mean_reward) + 1e-8)
+    target_update_type = str((config or {}).get("target_update_type", "soft")).lower()
 
     split_analysis = analyze_early_late_split(list(rewards), 0.2)
     max_trend = analyze_max_score_trend(list(rewards))
@@ -197,7 +201,10 @@ def _append_suggestions(lines: list[str], rewards: np.ndarray) -> None:
             if late_slope < early_slope * 0.5 or late_slope < 0.01:
                 suggestions.append("### 5.2 针对后80%最高得分提升放缓的建议\n")
                 suggestions.append("- **增加网络容量**: 考虑增加CNN滤波器数量或全连接层大小，提高模型表达能力")
-                suggestions.append("- **调整目标网络同步频率**: 当前 `sync_frequency=500`，可以尝试更频繁的同步（如250）或使用软更新")
+                if target_update_type == "soft":
+                    suggestions.append("- **调整软更新系数**: 当前 `target_tau` 影响目标网络跟随速度，可尝试更小的值（如0.0015）以增强稳定性")
+                else:
+                    suggestions.append("- **调整目标网络同步频率**: 当前 `sync_frequency` 可尝试更频繁的同步（如250）")
                 suggestions.append("- **使用优先级经验回放**: 优先学习高奖励的样本，提高学习效率")
                 suggestions.append("- **尝试更高级的算法**: 考虑使用Double DQN、Dueling DQN或Rainbow DQN等改进算法")
                 suggestions.append("- **调整折扣因子**: 当前 `gamma=0.99`，可以尝试稍微降低（如0.95）以更关注短期奖励")
@@ -317,7 +324,13 @@ def generate_report(
         _, rewards = zip(*episode_rewards)
         rewards_array = np.array(rewards)
         _append_performance_and_diagnostics(report_lines, rewards_array)
-        _append_suggestions(report_lines, rewards_array)
+        config_for_suggestions = None
+        if config_path and os.path.exists(config_path):
+            try:
+                config_for_suggestions = load_config(config_path).flatten()
+            except Exception:
+                config_for_suggestions = None
+        _append_suggestions(report_lines, rewards_array, config_for_suggestions)
 
     report_path = os.path.join(output_dir, "training_analysis_report.md")
     with open(report_path, "w", encoding="utf-8") as handle:

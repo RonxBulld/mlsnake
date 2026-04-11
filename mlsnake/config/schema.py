@@ -124,6 +124,11 @@ class RewardConfig:
     shape_anneal_duration_steps: int = 400_000
     speed_anneal_from_steps: int = 100_000
     speed_anneal_duration_steps: int = 400_000
+    short_ep_min_len: int = 0
+    short_ep_penalty: float = 0.0
+    short_ep_from_steps: int = 0
+    starvation_extra_penalty: float = 0.0
+    starvation_extra_from_steps: int = 0
 
 
 @dataclass(frozen=True)
@@ -164,11 +169,6 @@ class AgentConfig:
     grad_clip_norm: float = 0.3
     use_actions_mask: bool = False
     use_amp: bool = True
-    short_ep_min_len: int = 0
-    short_ep_penalty: float = 0.0
-    short_ep_from_steps: int = 0
-    starvation_extra_penalty: float = 0.0
-    starvation_extra_from_steps: int = 0
     per_alpha: float = 0.6
     per_beta0: float = 0.6
     per_beta_steps: int = 150_000
@@ -301,6 +301,17 @@ class SnakeConfig:
                     source.get("speed_anneal_duration_steps"),
                     400_000,
                 ),
+                short_ep_min_len=_as_int(source.get("short_ep_min_len"), 0),
+                short_ep_penalty=_as_float(source.get("short_ep_penalty"), 0.0),
+                short_ep_from_steps=_as_int(source.get("short_ep_from_steps"), 0),
+                starvation_extra_penalty=_as_float(
+                    source.get("starvation_extra_penalty"),
+                    0.0,
+                ),
+                starvation_extra_from_steps=_as_int(
+                    source.get("starvation_extra_from_steps"),
+                    0,
+                ),
             ),
             agent=AgentConfig(
                 algo=_as_str(source.get("algo"), "dqn"),
@@ -341,17 +352,6 @@ class SnakeConfig:
                 grad_clip_norm=_as_float(source.get("grad_clip_norm"), 0.3),
                 use_actions_mask=_as_bool(source.get("use_actions_mask"), False),
                 use_amp=_as_bool(source.get("use_amp"), True),
-                short_ep_min_len=_as_int(source.get("short_ep_min_len"), 0),
-                short_ep_penalty=_as_float(source.get("short_ep_penalty"), 0.0),
-                short_ep_from_steps=_as_int(source.get("short_ep_from_steps"), 0),
-                starvation_extra_penalty=_as_float(
-                    source.get("starvation_extra_penalty"),
-                    0.0,
-                ),
-                starvation_extra_from_steps=_as_int(
-                    source.get("starvation_extra_from_steps"),
-                    0,
-                ),
                 per_alpha=_as_float(source.get("PER_alpha"), 0.6),
                 per_beta0=_as_float(source.get("PER_beta0"), 0.6),
                 per_beta_steps=_as_int(source.get("PER_beta_steps"), 150_000),

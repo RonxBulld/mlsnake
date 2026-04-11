@@ -9,17 +9,27 @@ from .schema import SnakeConfig
 
 
 def resolve_train_config_path(argv: list[str]) -> str:
-    """Resolve training config path using env, then project root defaults, then argv.
+    """Resolve training config path.
 
-    Priority: SNAKE_CONFIG env > project_root/configs/snake_env_default.yaml
-    > project_root/snake_env_config.yaml > argv[1] if existing file.
+    Priority (highest first):
+      1. SNAKE_CONFIG environment variable
+      2. argv[1] — explicit CLI argument
+      3. project_root/configs/snake_env_default.yaml
+      4. project_root/snake_env_config.yaml (legacy fallback)
+      5. hard-coded DEFAULT_CONFIG_PATH
     """
     from mlsnake.utils.paths import get_project_root
 
+    # 1. Environment variable — unconditional override.
     env_path = os.environ.get("SNAKE_CONFIG")
     if env_path and os.path.isfile(env_path):
         return env_path
 
+    # 2. Explicit CLI argument — user deliberately passed a file path.
+    if len(argv) > 1 and os.path.isfile(argv[1]):
+        return argv[1]
+
+    # 3-4. Project-root defaults / legacy fallback.
     try:
         root = get_project_root()
     except RuntimeError:
@@ -33,9 +43,7 @@ def resolve_train_config_path(argv: list[str]) -> str:
         if fallback_path.exists():
             return str(fallback_path)
 
-    if len(argv) > 1 and os.path.isfile(argv[1]):
-        return argv[1]
-
+    # 5. Hard-coded path as last resort.
     if root is not None:
         return str(root / DEFAULT_CONFIG_PATH)
     return DEFAULT_CONFIG_PATH

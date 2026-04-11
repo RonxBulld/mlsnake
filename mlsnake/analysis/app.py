@@ -43,9 +43,9 @@ def main(
 
     cfg_path = config_path
     if cfg_path is None:
-        default_cfg = root / DEFAULT_CONFIG_PATH
-        fallback_cfg = root / FALLBACK_CONFIG_PATH
-        cfg_path = str(default_cfg) if default_cfg.exists() else str(fallback_cfg)
+        snapshot_cfg = os.path.join(resolved_log, "run_config.yaml")
+        if os.path.isfile(snapshot_cfg):
+            cfg_path = snapshot_cfg
     if cfg_path and os.path.isfile(cfg_path):
         load_config(cfg_path)
 

@@ -1,3 +1,4 @@
+from mlsnake.analysis.report import _append_suggestions
 from mlsnake.analysis.stats import (
     analyze_early_late_split,
     analyze_trend,
@@ -43,3 +44,22 @@ def test_early_late_split_counts():
     result = analyze_early_late_split(list(range(10)), early_ratio=0.2)
     assert result["early_count"] == 2
     assert result["late_count"] == 8
+
+
+def test_append_suggestions_prefers_tau_for_soft_updates():
+    lines: list[str] = []
+    rewards = [float(i) for i in range(200)] + [200.0] * 200
+    _append_suggestions(lines, rewards, {"target_update_type": "soft"})
+    joined = "\n".join(lines)
+    assert "target_tau" in joined
+    assert "sync_frequency" not in joined
+
+
+
+def test_append_suggestions_prefers_sync_frequency_for_hard_updates():
+    lines: list[str] = []
+    rewards = [float(i) for i in range(200)] + [200.0] * 200
+    _append_suggestions(lines, rewards, {"target_update_type": "hard"})
+    joined = "\n".join(lines)
+    assert "sync_frequency" in joined
+    assert "target_tau" not in joined
