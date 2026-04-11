@@ -30,6 +30,9 @@ Complete reference for `configs/snake_env_default.yaml` parameters.
 - `use_potential_shaping`: Enable distance-based potential shaping
 - `distance_coef`: Shaping coefficient k (reward per grid cell closer)
 - `shape_gamma`: Discount factor for potential function
+- `use_hunger_shaping`: Increase shaping pressure only when the snake is close to starvation
+- `hunger_shape_start_ratio`: Hunger ratio threshold where shaping amplification begins
+- `hunger_shape_max_multiplier`: Maximum multiplier applied to distance shaping near starvation
 - `shape_anneal_from_steps`: When to start annealing shaping
 - `shape_anneal_duration_steps`: Duration of linear annealing to zero
 
@@ -52,6 +55,8 @@ Complete reference for `configs/snake_env_default.yaml` parameters.
 - `num_quantiles`: Number of quantiles for distributional RL
 - `cvar_alpha`: CVaR risk coefficient (1.0 = risk-neutral, <1.0 = risk-averse)
 - `qrdqn_target_agg`: Target aggregation strategy (`mean` or `cvar`)
+- `lower_tail_quantile_fraction`: Fraction of the lowest quantiles to reweight in the QR loss
+- `lower_tail_quantile_weight`: Extra loss weight applied to the selected lower-tail quantiles
 
 ### NoisyNet
 - `use_noisy`: Enable NoisyNet for exploration
@@ -136,6 +141,10 @@ Agent-side penalties for poor episodes (applied late in training):
 ### Terminal UI
 - `tui_enable`: Enable terminal-based live viewer
 - `tui_update_interval_steps`: TUI refresh interval
+
+## Evaluation Diagnostics
+
+- `--safe-greedy`: Evaluation-only diagnostic that falls back to the best safe action when the greedy action would cause an immediate wall/self death.
 
 ## Memory Estimation
 

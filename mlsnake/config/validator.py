@@ -45,6 +45,21 @@ def validate_config(config: Mapping[str, Any]) -> list[str]:
             "When use_potential_shaping is enabled, shape_anneal_duration_steps should be > 0 "
             "(启用 potential_shaping 时 shape_anneal_duration_steps 应 > 0)"
         )
+
+    use_hunger_shaping = config.get("use_hunger_shaping", False)
+    hunger_start_ratio = config.get("hunger_shape_start_ratio", 0.70)
+    if use_hunger_shaping and not (0.0 <= hunger_start_ratio < 1.0):
+        errors.append(
+            "When use_hunger_shaping is enabled, hunger_shape_start_ratio should be in [0, 1) "
+            "(启用 hunger_shaping 时 hunger_shape_start_ratio 应在 [0,1) 范围内)"
+        )
+
+    hunger_max_multiplier = config.get("hunger_shape_max_multiplier", 2.0)
+    if use_hunger_shaping and float(hunger_max_multiplier) < 1.0:
+        errors.append(
+            "When use_hunger_shaping is enabled, hunger_shape_max_multiplier should be >= 1 "
+            "(启用 hunger_shaping 时 hunger_shape_max_multiplier 应 >= 1)"
+        )
     
     # Speed bonus annealing
     speed_bonus_c = config.get("food_speed_bonus_c", 0.0)
@@ -124,6 +139,20 @@ def validate_config(config: Mapping[str, Any]) -> list[str]:
         errors.append(
             f"recency_power must be >= 0, got {recency_power} "
             f"(recency_power 必须 >= 0)"
+        )
+
+    lower_tail_quantile_fraction = config.get("lower_tail_quantile_fraction", 0.0)
+    if not (0.0 <= float(lower_tail_quantile_fraction) <= 1.0):
+        errors.append(
+            "lower_tail_quantile_fraction must be in [0, 1] "
+            "(lower_tail_quantile_fraction 必须在 [0,1] 范围内)"
+        )
+
+    lower_tail_quantile_weight = config.get("lower_tail_quantile_weight", 1.0)
+    if float(lower_tail_quantile_weight) < 1.0:
+        errors.append(
+            "lower_tail_quantile_weight must be >= 1 "
+            "(lower_tail_quantile_weight 必须 >= 1)"
         )
     
     # Grid dimensions

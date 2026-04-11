@@ -29,6 +29,7 @@ def evaluate(
     algo: str | None = None,
     cvar_alpha: float | None = None,
     summary_json_path: str | None = None,
+    safe_greedy: bool = False,
 ) -> dict[str, object]:
     """Run model evaluation loop and print summary metrics."""
     config = load_config(cfg_path)
@@ -86,7 +87,7 @@ def evaluate(
     greedy_eps = max(0.0, float(epsilon))
     print(
         f"Start evaluation: episodes={episodes}, epsilon={greedy_eps:.3f}, "
-        f"render={'ON' if render else 'OFF'}"
+        f"render={'ON' if render else 'OFF'}, safe_greedy={'ON' if safe_greedy else 'OFF'}"
     )
 
     for ep in range(1, episodes + 1):
@@ -112,6 +113,7 @@ def evaluate(
                 epsilon=greedy_eps,
                 env=env,
                 device=device,
+                safe_greedy=safe_greedy,
             )
             obs, reward, terminated, truncated, info = env.step(act)
             ep_return += float(reward)
@@ -209,6 +211,11 @@ def _build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Optional path to save structured evaluation summary JSON.",
     )
+    parser.add_argument(
+        "--safe-greedy",
+        action="store_true",
+        help="Avoid one-step wall/self deaths during evaluation for diagnostics only.",
+    )
     return parser
 
 
@@ -233,4 +240,5 @@ def eval_main(argv: list[str] | None = None, *, script_file: str | None = None) 
         algo=args.algo,
         cvar_alpha=args.cvar_alpha,
         summary_json_path=args.summary_json,
+        safe_greedy=args.safe_greedy,
     )

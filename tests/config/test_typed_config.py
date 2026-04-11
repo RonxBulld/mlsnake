@@ -121,6 +121,8 @@ def test_flatten_round_trips_typed_sections_back_to_flat_keys() -> None:
     assert flat["target_tau"] == pytest.approx(0.01)
     assert flat["PER_alpha"] == pytest.approx(0.6)
     assert flat["log_dir"] == "./logs/demo/"
+    assert flat["use_hunger_shaping"] is False
+    assert flat["lower_tail_quantile_fraction"] == pytest.approx(0.0)
 
 
 @pytest.mark.parametrize(
@@ -168,3 +170,22 @@ def test_reward_settings_fallback_reads_legacy_agent_side_penalties() -> None:
     assert env_settings.reward.short_ep_from_steps == 500
     assert env_settings.reward.starvation_extra_penalty == pytest.approx(-0.3)
     assert env_settings.reward.starvation_extra_from_steps == 700
+
+
+def test_parse_config_reads_hunger_and_lower_tail_settings() -> None:
+    config = parse_config(
+        {
+            **_valid_flat_config(),
+            "use_hunger_shaping": True,
+            "hunger_shape_start_ratio": 0.6,
+            "hunger_shape_max_multiplier": 1.8,
+            "lower_tail_quantile_fraction": 0.2,
+            "lower_tail_quantile_weight": 1.3,
+        }
+    )
+
+    assert config.reward.use_hunger_shaping is True
+    assert config.reward.hunger_shape_start_ratio == pytest.approx(0.6)
+    assert config.reward.hunger_shape_max_multiplier == pytest.approx(1.8)
+    assert config.agent.lower_tail_quantile_fraction == pytest.approx(0.2)
+    assert config.agent.lower_tail_quantile_weight == pytest.approx(1.3)

@@ -7,6 +7,11 @@ from typing import Any
 import numpy as np
 import torch
 
+from mlsnake.core import snake_game_step
+
+
+ACTION_MAP = {0: "left", 1: "straight", 2: "right"}
+
 
 def qrdqn_values(dist: torch.Tensor, cvar_alpha: float) -> torch.Tensor:
     """Aggregate quantile distribution (B, A, N) into scalar Q-values."""
@@ -27,6 +32,39 @@ def qrdqn_values(dist: torch.Tensor, cvar_alpha: float) -> torch.Tensor:
     return (dist * mask.view(1, 1, -1)).sum(dim=-1)
 
 
+def _would_immediately_die(env: Any, action: int) -> bool:
+    """Return whether the relative action would cause instant wall/self death."""
+
+    required_attrs = (
+        "state",
+        "width",
+        "height",
+        "direction",
+        "score",
+        "last_food_steps",
+        "max_starvation_steps",
+    )
+    if any(not hasattr(env, attr) for attr in required_attrs):
+        return False
+
+    try:
+        result = snake_game_step(
+            state=env.state,
+            width=int(env.width),
+            height=int(env.height),
+            direction=str(env.direction),
+            action=ACTION_MAP[int(action)],
+            steps=int(getattr(env, "_current_step", 0)) + 1,
+            score=int(getattr(env, "score", 0)),
+            last_food_steps=int(getattr(env, "last_food_steps", 0)),
+            max_starvation_steps=int(getattr(env, "max_starvation_steps", 200)),
+        )
+    except Exception:
+        return False
+
+    return bool(result.game_over) and str(result.reason) in {"hit_wall", "hit_self"}
+
+
 def choose_action(
     *,
     model: torch.nn.Module,
@@ -36,6 +74,7 @@ def choose_action(
     epsilon: float,
     env: Any,
     device: torch.device,
+    safe_greedy: bool = False,
 ) -> int:
     """Epsilon-greedy action chooser for DQN/QR-DQN evaluation."""
     if epsilon > 0.0 and np.random.rand() < epsilon:
@@ -48,4 +87,13 @@ def choose_action(
             q = qrdqn_values(dist, cvar_alpha)
         else:
             q = model(x)
-        return int(q.squeeze(0).argmax(dim=0).item())
+        q_values = q.squeeze(0)
+        greedy_action = int(q_values.argmax(dim=0).item())
+        if not safe_greedy:
+            return greedy_action
+
+        ranked_actions = torch.argsort(q_values, descending=True)
+        for action in ranked_actions.tolist():
+            if not _would_immediately_die(env, int(action)):
+                return int(action)
+        return greedy_action

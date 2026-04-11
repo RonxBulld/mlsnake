@@ -199,7 +199,7 @@ def train_gpu_vector_env(
 
     # Build the tensor env from config instead of reusing the CPU preview env.
     env_cfg = agent.config.env
-    reward_settings = RewardSettings.from_source(agent.config.reward)
+    reward_settings = RewardSettings.from_source(agent.config.reward, agent.config.env)
     time_limit_is_terminal = bool(env_cfg.time_limit_is_terminal)
 
     tenv = TensorSnakeEnv(

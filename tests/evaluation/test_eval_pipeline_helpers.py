@@ -2,6 +2,7 @@ import numpy as np
 import pytest
 import torch
 
+from mlsnake.core import GameStateTuple, Point
 from mlsnake.evaluation.policy import choose_action, qrdqn_values
 from mlsnake.evaluation.stats import build_summary, safe_stats, save_summary_json
 
@@ -19,6 +20,28 @@ class _DummyDqnModel(torch.nn.Module):
     def forward(self, x):
         batch = x.shape[0]
         return torch.tensor([[0.1, 0.2, 0.9]], dtype=torch.float32).repeat(batch, 1)
+
+
+class _DummyUnsafeGreedyModel(torch.nn.Module):
+    def forward(self, x):
+        batch = x.shape[0]
+        return torch.tensor([[0.1, 0.9, 0.8]], dtype=torch.float32).repeat(batch, 1)
+
+
+class _SafeGreedyEnv:
+    action_space = _DummyActionSpace()
+    width = 5
+    height = 5
+    direction = "up"
+    score = 0
+    last_food_steps = 0
+    max_starvation_steps = 200
+    _current_step = 0
+    state = GameStateTuple(
+        snake_body=[Point(1, 1)],
+        food=Point(3, 3),
+        walls=tuple(),
+    )
 
 
 def test_qrdqn_values_cvar_alpha_one_equals_mean():
@@ -90,3 +113,31 @@ def test_choose_action_uses_epsilon_sampling_path():
         device=torch.device("cpu"),
     )
     assert act == 2
+
+
+def test_choose_action_safe_greedy_avoids_one_step_wall_self_death():
+    obs = np.zeros((4, 8, 8), dtype=np.uint8)
+
+    act_without_guard = choose_action(
+        model=_DummyUnsafeGreedyModel(),
+        obs=obs,
+        algo="dqn",
+        cvar_alpha=1.0,
+        epsilon=0.0,
+        env=_SafeGreedyEnv(),
+        device=torch.device("cpu"),
+        safe_greedy=False,
+    )
+    act_with_guard = choose_action(
+        model=_DummyUnsafeGreedyModel(),
+        obs=obs,
+        algo="dqn",
+        cvar_alpha=1.0,
+        epsilon=0.0,
+        env=_SafeGreedyEnv(),
+        device=torch.device("cpu"),
+        safe_greedy=True,
+    )
+
+    assert act_without_guard == 1
+    assert act_with_guard == 2

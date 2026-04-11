@@ -8,6 +8,30 @@ from mlsnake.env.settings import RewardSettings
 from mlsnake.reward.contracts import RewardBreakdown, RewardContext
 
 
+def _hunger_shape_multiplier(config: RewardSettings, prev_last_food_steps: int) -> float:
+    """Scale distance shaping only when hunger is close to starvation."""
+
+    if not bool(config.use_hunger_shaping):
+        return 1.0
+    if int(config.max_starvation_steps) <= 0:
+        return 1.0
+    max_multiplier = float(config.hunger_shape_max_multiplier)
+    if max_multiplier <= 1.0:
+        return 1.0
+    start_ratio = float(config.hunger_shape_start_ratio)
+    if start_ratio >= 1.0:
+        return 1.0
+
+    hunger_ratio = float(prev_last_food_steps) / float(config.max_starvation_steps)
+    hunger_ratio = max(0.0, min(1.0, hunger_ratio))
+    if hunger_ratio <= start_ratio:
+        return 1.0
+
+    ramp = (hunger_ratio - start_ratio) / max(1e-8, 1.0 - start_ratio)
+    ramp = max(0.0, min(1.0, ramp))
+    return 1.0 + ramp * (max_multiplier - 1.0)
+
+
 def compute_reward_breakdown(
     config: RewardSettings,
     *,
@@ -33,7 +57,11 @@ def compute_reward_breakdown(
         if ctx.curr_distance is not None and ctx.next_distance is not None:
             phi_s = -float(ctx.curr_distance)
             phi_sp = -float(ctx.next_distance)
-            r_shape = (float(config.distance_coef) * float(ctx.shape_factor)) * (
+            hunger_multiplier = _hunger_shape_multiplier(
+                config,
+                int(ctx.prev_last_food_steps),
+            )
+            r_shape = hunger_multiplier * (float(config.distance_coef) * float(ctx.shape_factor)) * (
                 float(config.shape_gamma) * phi_sp - phi_s
             )
 

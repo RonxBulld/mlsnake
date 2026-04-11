@@ -122,6 +122,7 @@ MLSnake 项目指南
 - 训练后分析：`python3 analyze_training_results.py logs/snake_dqn` 或 `python3 -m mlsnake analyze logs/snake_dqn`。
 - 结构化评估摘要：`python3 -m mlsnake eval --config <cfg> --model <pth> --summary-json <path>.json`
   - 摘要包含 `foods/returns` 的 `p10`、`p25`、`bottom_decile_mean` 与 `reasons_ratio`
+  - 评估支持 `--safe-greedy` 诊断模式，用于检测一步致死错误对左尾的影响
 - 多实验对比：`python3 compare_tuning_runs.py <exp1_analysis_dir> <exp2_analysis_dir> -o <path>.md`
   - 对比报告优先满足稳定性门槛：`starvation_ratio <= 10%` 且 `eval_std_foods <= 4.50`
 - 训练中自动更新曲线由 `training` observer 驱动，而不是 `env.step()` 内部直接写文件。

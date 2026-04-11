@@ -115,9 +115,13 @@ class RewardConfig:
     step_penalty: float = -0.003
     base_food_reward: float = 1.0
     len_bonus_coef: float = 0.04
+    max_starvation_steps: int = 200
     use_potential_shaping: bool = True
     distance_coef: float = 0.02
     shape_gamma: float = 0.99
+    use_hunger_shaping: bool = False
+    hunger_shape_start_ratio: float = 0.70
+    hunger_shape_max_multiplier: float = 2.0
     food_speed_bonus_c: float = 0.3
     food_speed_bonus_T: int = 50
     shape_anneal_from_steps: int = 100_000
@@ -178,6 +182,8 @@ class AgentConfig:
     target_tau_warmup_steps: int = 0
     recency_bias: float = 0.0
     recency_power: float = 1.0
+    lower_tail_quantile_fraction: float = 0.0
+    lower_tail_quantile_weight: float = 1.0
 
 
 @dataclass(frozen=True)
@@ -280,9 +286,19 @@ class SnakeConfig:
                 step_penalty=_as_float(source.get("step_penalty"), -0.003),
                 base_food_reward=_as_float(source.get("base_food_reward"), 1.0),
                 len_bonus_coef=_as_float(source.get("len_bonus_coef"), 0.04),
+                max_starvation_steps=_as_int(source.get("max_starvation_steps"), 200),
                 use_potential_shaping=_as_bool(source.get("use_potential_shaping"), True),
                 distance_coef=_as_float(source.get("distance_coef"), 0.02),
                 shape_gamma=_as_float(source.get("shape_gamma"), 0.99),
+                use_hunger_shaping=_as_bool(source.get("use_hunger_shaping"), False),
+                hunger_shape_start_ratio=_as_float(
+                    source.get("hunger_shape_start_ratio"),
+                    0.70,
+                ),
+                hunger_shape_max_multiplier=_as_float(
+                    source.get("hunger_shape_max_multiplier"),
+                    2.0,
+                ),
                 food_speed_bonus_c=_as_float(source.get("food_speed_bonus_c"), 0.3),
                 food_speed_bonus_T=_as_int(source.get("food_speed_bonus_T"), 50),
                 shape_anneal_from_steps=_as_int(
@@ -363,6 +379,14 @@ class SnakeConfig:
                 target_tau_warmup_steps=_as_int(source.get("target_tau_warmup_steps"), 0),
                 recency_bias=_as_float(source.get("recency_bias"), 0.0),
                 recency_power=_as_float(source.get("recency_power"), 1.0),
+                lower_tail_quantile_fraction=_as_float(
+                    source.get("lower_tail_quantile_fraction"),
+                    0.0,
+                ),
+                lower_tail_quantile_weight=_as_float(
+                    source.get("lower_tail_quantile_weight"),
+                    1.0,
+                ),
             ),
             vector=VectorConfig(
                 num_envs=_as_int(source.get("num_envs"), 1),

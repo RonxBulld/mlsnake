@@ -129,6 +129,44 @@ def test_compute_rewards_returns_expected_shapes_and_masks_shape_term() -> None:
     assert parts["shape"][2].item() != pytest.approx(0.0)
 
 
+def test_hunger_shaping_boosts_shape_near_starvation_threshold() -> None:
+    env = TensorSnakeEnv(
+        num_envs=2,
+        width=10,
+        height=10,
+        max_episode_steps=50,
+        max_starvation_steps=20,
+        device="cpu",
+        frame_stack=1,
+        reward_settings=RewardSettings(
+            use_hunger_shaping=True,
+            hunger_shape_start_ratio=0.5,
+            hunger_shape_max_multiplier=2.0,
+            max_starvation_steps=20,
+        ),
+    )
+
+    parts = env._compute_rewards(
+        ate_food=torch.tensor([False, False]),
+        terminated=torch.tensor([False, False]),
+        hit_wall=torch.tensor([False, False]),
+        hit_self=torch.tensor([False, False]),
+        starvation=torch.tensor([False, False]),
+        score=torch.tensor([2, 2], dtype=torch.int32),
+        prev_last_food_steps=torch.tensor([2, 18], dtype=torch.int32),
+        curr_distance=torch.tensor([3.0, 3.0]),
+        next_distance=torch.tensor([2.0, 2.0]),
+        has_curr_food=torch.tensor([True, True]),
+        has_next_food=torch.tensor([True, True]),
+        shape_factor=torch.ones(2, dtype=torch.float32),
+        speed_factor=torch.ones(2, dtype=torch.float32),
+    )
+
+    assert parts["shape"][0].item() == pytest.approx(0.0204, abs=1e-4)
+    assert parts["shape"][1].item() == pytest.approx(0.03672, abs=1e-4)
+    assert parts["shape"][1].item() > parts["shape"][0].item()
+
+
 def test_factor_schedule_matches_cpu_reference() -> None:
     """The tensor schedule should numerically match the CPU schedule."""
 

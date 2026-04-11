@@ -11,6 +11,21 @@ from mlsnake.models import DuelingQRDQN
 from .dqn_agent import SnakePerDuelingDDQNAgent
 
 
+def build_lower_tail_weight_vector(
+    taus: torch.Tensor,
+    *,
+    fraction: float,
+    weight: float,
+) -> torch.Tensor:
+    """Return per-quantile loss weights that emphasize the lower tail."""
+
+    if float(fraction) <= 0.0 or float(weight) <= 1.0:
+        return torch.ones_like(taus)
+    tail_mask = taus <= float(fraction)
+    extra = torch.ones_like(taus)
+    return torch.where(tail_mask, torch.full_like(taus, float(weight)), extra)
+
+
 class SnakePerQRDQNAgent(SnakePerDuelingDDQNAgent):
     """PER + Double QR-DQN agent with optional CVaR-based action selection."""
 
@@ -86,6 +101,10 @@ class SnakePerQRDQNAgent(SnakePerDuelingDDQNAgent):
         )
         self.target_cvar_alpha = float(target_cvar_alpha)
         self.target_cvar_alpha = float(np.clip(self.target_cvar_alpha, 1e-3, 1.0))
+        self.lower_tail_quantile_fraction = float(
+            np.clip(agent_cfg.lower_tail_quantile_fraction, 0.0, 1.0)
+        )
+        self.lower_tail_quantile_weight = float(max(1.0, agent_cfg.lower_tail_quantile_weight))
 
         base_lr = float(agent_cfg.learning_rate)
         self.optimizer = torch.optim.Adam(self.online.parameters(), lr=base_lr, eps=1e-5)
@@ -141,6 +160,11 @@ class SnakePerQRDQNAgent(SnakePerDuelingDDQNAgent):
 
         taus = self._get_taus()
         n_q = int(self.num_quantiles)
+        lower_tail_weights = build_lower_tail_weight_vector(
+            taus,
+            fraction=float(self.lower_tail_quantile_fraction),
+            weight=float(self.lower_tail_quantile_weight),
+        )
 
         def _compute_loss():
             dist = self.online(obs)
@@ -169,6 +193,7 @@ class SnakePerQRDQNAgent(SnakePerDuelingDDQNAgent):
             tau = taus.view(1, n_q, 1)
             indicator = (td_errors.detach() < 0.0).float()
             quantile_weight = torch.abs(tau - indicator)
+            quantile_weight = quantile_weight * lower_tail_weights.view(1, n_q, 1)
 
             loss_per_element = quantile_weight * huber
             loss_per_sample = loss_per_element.mean(dim=2).sum(dim=1)
