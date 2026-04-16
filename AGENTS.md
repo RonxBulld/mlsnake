@@ -1,11 +1,13 @@
 # Repository Guidelines
 
 ## Overall Goal & Constraints
-- **Overall goal:** keep this repo a *minimal, reproducible, easy-to-modify* Snake RL baseline (Gymnasium env + pure PyTorch agent/training), without introducing an external RL framework dependency.
+- **Overall goal:** keep this repo a *minimal, reproducible, easy-to-modify* Snake RL baseline with a GPU-native training path (`TensorSnakeEnv` + pure PyTorch agent/training), without introducing an external RL framework dependency.
 - **Non-goals:** turning this into a general RL library; chasing SOTA performance at the expense of clarity/reproducibility; adding heavyweight dependencies or complex distributed training stacks; committing large run artifacts into git.
 - **Hard constraints (do not break silently):**
   - `mlsnake/core/` stays side-effect free (pure game logic) so unit tests and rollouts remain reproducible.
   - Environment interface stays stable unless explicitly intended: CHW `uint8` observations in `[0,255]` with shape `(4 * frame_stack, H, W)`, and `Discrete(3)` actions (0=left, 1=straight, 2=right).
+  - Research, tuning, benchmarking, and new training recommendations must treat the GPU-native environment path (`TensorSnakeEnv` with `vector_backend: gpu`) as the primary and only supported target; CPU single-env and Gymnasium vector training paths are deprecated compatibility modes.
+  - Hardware and cost recommendations should assume the local machine uses a privately owned RTX 4070 Ti with 12 GB VRAM and zero rental cost, unless the user explicitly asks for a different deployment target.
   - `train_snake_dqn.py` (or `python -m mlsnake train`) remains the training entry point and reads `configs/snake_env_default.yaml` (or `SNAKE_CONFIG`); new training options should be config-driven first.
   - Training artifacts land under `models/snake_dqn/` and `logs/snake_dqn/` (or config overrides); avoid committing large binaries unless explicitly requested.
   - Never hard-code credentials/cluster paths; use environment variables when needed.
@@ -15,7 +17,7 @@
 
 ## Project Structure & Module Organization
 - `mlsnake/core/` hosts pure game logic (Point, GameStateTuple, movement helpers); keep it side-effect free for reproducibility.
-- `mlsnake/env/` provides a pure Gymnasium environment; observation stacking lives in `mlsnake/env/wrappers/frame_stacking.py`.
+- `mlsnake/env/` hosts both the GPU-native `TensorSnakeEnv` training path and the legacy Gymnasium-compatible `SnakeEnv`; keep new environment work aligned with the GPU-native path, while treating CPU/Gymnasium training as deprecated compatibility support.
 - `train_snake_dqn.py` (or `python -m mlsnake train`) is the training entry point; reads `configs/snake_env_default.yaml`; artifacts land in `models/snake_dqn/` and `logs/snake_dqn/`.
 - `mlsnake/agents/` hosts the standalone `SnakePerDuelingDDQNAgent` (PER + Double-DQN targets + soft updates + dueling heads) implemented in pure PyTorch.
 - Analysis notebooks/scripts (`analyze_training_results.py`, `training_analysis_report.md`, plots) sit at repo root for quick post-run reviews.
