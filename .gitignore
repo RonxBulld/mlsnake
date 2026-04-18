@@ -169,6 +169,13 @@ dmypy.json
 .serena/
 .swarm/
 .kiro/
+.playwright-mcp/
+!.codex/
+.codex/*
+!.codex/skills/
+.codex/skills/*
+!.codex/skills/deep-rl/
+!.codex/skills/deep-rl/**
 
 # =============================================
 # IDEs and Editors

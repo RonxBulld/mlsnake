@@ -1,0 +1,4 @@
+interface:
+  display_name: "Deep RL"
+  short_description: "Deep RL, visual RL, and tuning help"
+  default_prompt: "Use $deep-rl to analyze this reinforcement learning or raw-observation training task, cite primary sources, and adapt the guidance to this repo."
