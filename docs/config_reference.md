@@ -81,6 +81,35 @@ Complete reference for `configs/snake_env_default.yaml` parameters.
 - `start_greedy`: Initial epsilon for epsilon-greedy
 - `end_greedy`: Final epsilon
 - `decay_step_greedy`: Steps for epsilon decay
+- `use_actions_mask`: Training-time hard safety mask that blocks immediately fatal greedy/random actions
+- `mask_apply_prob_start`: Starting probability of applying the action mask when masking is enabled
+- `mask_apply_prob_end`: Ending probability of applying the action mask when masking is enabled
+- `mask_schedule_start_step`: Global step where mask-probability annealing begins
+- `mask_schedule_end_step`: Global step where mask-probability annealing ends
+- `use_hunger_priority_bias`: Enable hunger-conditioned replay-priority scaling
+- `hunger_priority_start_ratio`: Hunger ratio threshold before replay priority starts increasing
+- `hunger_priority_max_scale`: Maximum non-starvation replay-priority multiplier
+- `starvation_priority_scale`: Extra replay-priority multiplier for starvation terminal samples
+- `use_safe_greedy_distill`: Enable auxiliary distillation from the safe-greedy teacher policy
+- `safe_greedy_distill_loss_weight`: Auxiliary distillation loss weight
+- `safe_greedy_distill_start_step`: Global step where distillation starts contributing to training
+- `use_safety_aware_epsilon`: Enable EMA-based safety-aware epsilon boosting without masking
+- `safety_epsilon_trigger_rate`: EMA threshold for `greedy_unsafe_rate` before extra epsilon starts
+- `safety_epsilon_boost`: Maximum extra epsilon span applied above the trigger threshold
+- `safety_epsilon_max`: Upper cap for the safety-aware epsilon schedule
+- `safety_epsilon_ema_alpha`: EMA smoothing factor for `greedy_unsafe_rate`
+
+`use_actions_mask` and `use_safety_aware_epsilon` are intentionally mutually exclusive:
+the first edits the action set directly, while the second keeps the original action set
+and only adjusts exploration pressure.
+
+When `use_actions_mask` is enabled, the default `mask_apply_prob_start=end=1.0`
+keeps today's always-on hard-mask behavior. Lowering `mask_apply_prob_end`
+creates a training-only mask curriculum.
+
+When `use_hunger_priority_bias` is enabled, replay insertion and later TD-error
+priority updates both preserve the hunger-derived multiplier instead of treating
+it as a one-time insert-only bonus.
 
 ### Optimization
 - `use_grad_clip`: Enable gradient clipping

@@ -2,14 +2,14 @@
 
 ## 简介
 
-- 以 Gymnasium + 纯 PyTorch 实现的贪吃蛇强化学习项目。
+- 以 GPU-native `TensorSnakeEnv` + 纯 PyTorch 为主训练路径的贪吃蛇强化学习项目，并保留兼容用的 Gymnasium `SnakeEnv`。
 - 特性：CHW uint8 观测、PER + Dueling Double DQN、软/硬目标网络、TensorBoard 日志、新近性加权采样、离线曲线。
 - 目标：精简、可复现、易改造，不依赖外部 RL 框架。
 
 ## 目录结构
 
 - `mlsnake/core/`：纯游戏逻辑（Point、GameStateTuple、步进辅助），无副作用。
-- `mlsnake/env/`：Gymnasium 环境；使用 `MultiChannelFrameStacker` 输出 CHW 堆叠。
+- `mlsnake/env/`：环境实现与兼容层；主训练路径是 GPU-native `TensorSnakeEnv`，同时保留 Gymnasium 兼容的 `SnakeEnv`。
 - `mlsnake/env/wrappers/`：精简版 `MultiChannelFrameStacker`。
 - `mlsnake/agents/`：独立的 PER + Dueling Double DQN 智能体（仅 PyTorch）。
 - `mlsnake/replay/`：基于 SumTree 的优先级回放，含重要性采样与新近性偏置。
@@ -23,7 +23,7 @@
 ## 架构
 
 - **单一主包**：源码集中在 `mlsnake/`，根目录仅保留配置与入口薄包装
-- **分层明确**：`core` 负责纯规则，`env` 负责 Gym 适配，`models/replay/agents` 负责 RL 内核，`training/evaluation/analysis` 负责应用编排，`cli/visualization` 负责接口与观测
+- **分层明确**：`core` 负责纯规则，`env` 负责环境实现与兼容层（主路径为 GPU-native `TensorSnakeEnv`，保留 Gymnasium 兼容 `SnakeEnv`），`models/replay/agents` 负责 RL 内核，`training/evaluation/analysis` 负责应用编排，`cli/visualization` 负责接口与观测
 - **依赖方向清晰**：训练循环位于 `training/`，`agents/` 不再反向依赖 `training/`；环境奖励通过组合 `RewardShaper` 完成，`env/` 不再依赖 `config/` 中的行为函数
 
 ```mermaid
@@ -90,12 +90,15 @@ flowchart TD
 - 使用环境变量：`SNAKE_CONFIG=path/to/your_config.yaml python3 train_snake_dqn.py`
 - 或者：`python3 train_snake_dqn.py path/to/your_config.yaml`
 
-默认提供且建议使用的唯一配置为：`configs/snake_env_default.yaml`（或根目录 `snake_env_config.yaml` 回退）。
+训练入口默认仍读取 `configs/snake_env_default.yaml`（或根目录 `snake_env_config.yaml` 回退），以保持兼容性。
+
+研究、调优与基准测试应统一使用 GPU-native 配置 `configs/snake_env_gpu.yaml`，或显式设置 `vector_backend: "gpu"`；`single-env`、`sync`、`async` 等 CPU/Gymnasium 训练路径仅保留给兼容与调试场景，视为 deprecated。
 
 ## 配置说明（`configs/snake_env_default.yaml`）
 
 - 运行时加载会先校验，再转换为轻量 typed config：`mlsnake.config.SnakeConfig`。
 - 应用编排层优先使用 `config.runtime`、`config.env`、`config.agent` 这类 section；`env/` 仍保持对 `config` 包无直接依赖，并通过 `SnakeEnvSettings` / `RewardSettings` 接收环境所需的局部配置。
+- 当前仓库同时支持 GPU-native `vector_backend: "gpu"` 与兼容性 CPU/Gymnasium 后端；但在研究、调优、实验对比和性能结论中，应只将 GPU-native 路径视为受支持基线。
 
 - 通用
   - `project_name`：运行名前缀。

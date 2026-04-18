@@ -122,6 +122,10 @@ class RewardConfig:
     use_hunger_shaping: bool = False
     hunger_shape_start_ratio: float = 0.70
     hunger_shape_max_multiplier: float = 2.0
+    use_hunger_gated_speed_bonus: bool = False
+    speed_hunger_start_ratio: float = 0.60
+    speed_hunger_min_scale: float = 0.40
+    speed_hunger_power: float = 2.0
     food_speed_bonus_c: float = 0.3
     food_speed_bonus_T: int = 50
     shape_anneal_from_steps: int = 100_000
@@ -149,9 +153,20 @@ class AgentConfig:
     cvar_alpha: float = 1.0
     qrdqn_target_agg: str = "mean"
     qrdqn_target_cvar_alpha: float | None = None
+    use_state_conditional_cvar: bool = False
+    state_cvar_alpha_open: float = 0.85
+    state_cvar_alpha_closed: float = 0.45
+    state_cvar_safe_action_threshold: int = 1
+    state_cvar_hunger_trigger: float = 0.75
+    state_cvar_use_for_targets: bool = True
     use_noisy: bool = False
     noisy_std_init: float = 0.5
     n_step: int = 1
+    use_adaptive_n_step: bool = False
+    adaptive_n_step_open: int = 3
+    adaptive_n_step_risk: int = 1
+    adaptive_n_step_safe_action_threshold: int = 1
+    adaptive_n_step_hunger_trigger: float = 0.70
     buffer_size: int = 50_000
     batch_size: int = 256
     learning_rate: float = 2e-4
@@ -172,6 +187,35 @@ class AgentConfig:
     use_grad_clip: bool = True
     grad_clip_norm: float = 0.3
     use_actions_mask: bool = False
+    mask_apply_prob_start: float = 1.0
+    mask_apply_prob_end: float = 1.0
+    mask_schedule_start_step: int = 0
+    mask_schedule_end_step: int = 0
+    use_hunger_priority_bias: bool = False
+    hunger_priority_start_ratio: float = 0.55
+    hunger_priority_max_scale: float = 1.25
+    starvation_priority_scale: float = 1.10
+    use_episode_outcome_stratified_replay: bool = False
+    episode_outcome_replay_fraction: float = 0.30
+    episode_outcome_hit_wall_share: float = 0.35
+    episode_outcome_hit_self_share: float = 0.35
+    episode_outcome_starvation_share: float = 0.30
+    episode_outcome_min_bucket_size: int = 256
+    use_safe_greedy_distill: bool = False
+    safe_greedy_distill_loss_weight: float = 0.05
+    safe_greedy_distill_start_step: int = 5_000
+    use_safe_gap_penalty: bool = False
+    safe_gap_penalty_weight: float = 0.05
+    safe_gap_penalty_margin: float = 0.25
+    safe_gap_penalty_start_step: int = 5_000
+    use_failure_mode_aux_head: bool = False
+    failure_mode_aux_loss_weight: float = 0.05
+    failure_mode_aux_start_step: int = 10_000
+    use_safety_aware_epsilon: bool = False
+    safety_epsilon_trigger_rate: float = 0.08
+    safety_epsilon_boost: float = 0.10
+    safety_epsilon_max: float = 0.14
+    safety_epsilon_ema_alpha: float = 0.15
     mask_hunger_bias: bool = False
     mask_hunger_ratio: float = 0.70
     mask_food_distance_bonus: float = 0.15
@@ -302,6 +346,22 @@ class SnakeConfig:
                     source.get("hunger_shape_max_multiplier"),
                     2.0,
                 ),
+                use_hunger_gated_speed_bonus=_as_bool(
+                    source.get("use_hunger_gated_speed_bonus"),
+                    False,
+                ),
+                speed_hunger_start_ratio=_as_float(
+                    source.get("speed_hunger_start_ratio"),
+                    0.60,
+                ),
+                speed_hunger_min_scale=_as_float(
+                    source.get("speed_hunger_min_scale"),
+                    0.40,
+                ),
+                speed_hunger_power=_as_float(
+                    source.get("speed_hunger_power"),
+                    2.0,
+                ),
                 food_speed_bonus_c=_as_float(source.get("food_speed_bonus_c"), 0.3),
                 food_speed_bonus_T=_as_int(source.get("food_speed_bonus_T"), 50),
                 shape_anneal_from_steps=_as_int(
@@ -345,9 +405,53 @@ class SnakeConfig:
                 qrdqn_target_cvar_alpha=_as_optional_float(
                     source.get("qrdqn_target_cvar_alpha"),
                 ),
+                use_state_conditional_cvar=_as_bool(
+                    source.get("use_state_conditional_cvar"),
+                    False,
+                ),
+                state_cvar_alpha_open=_as_float(
+                    source.get("state_cvar_alpha_open"),
+                    0.85,
+                ),
+                state_cvar_alpha_closed=_as_float(
+                    source.get("state_cvar_alpha_closed"),
+                    0.45,
+                ),
+                state_cvar_safe_action_threshold=_as_int(
+                    source.get("state_cvar_safe_action_threshold"),
+                    1,
+                ),
+                state_cvar_hunger_trigger=_as_float(
+                    source.get("state_cvar_hunger_trigger"),
+                    0.75,
+                ),
+                state_cvar_use_for_targets=_as_bool(
+                    source.get("state_cvar_use_for_targets"),
+                    True,
+                ),
                 use_noisy=_as_bool(source.get("use_noisy"), False),
                 noisy_std_init=_as_float(source.get("noisy_std_init"), 0.5),
                 n_step=_as_int(source.get("n_step"), 1),
+                use_adaptive_n_step=_as_bool(
+                    source.get("use_adaptive_n_step"),
+                    False,
+                ),
+                adaptive_n_step_open=_as_int(
+                    source.get("adaptive_n_step_open"),
+                    3,
+                ),
+                adaptive_n_step_risk=_as_int(
+                    source.get("adaptive_n_step_risk"),
+                    1,
+                ),
+                adaptive_n_step_safe_action_threshold=_as_int(
+                    source.get("adaptive_n_step_safe_action_threshold"),
+                    1,
+                ),
+                adaptive_n_step_hunger_trigger=_as_float(
+                    source.get("adaptive_n_step_hunger_trigger"),
+                    0.70,
+                ),
                 buffer_size=_as_int(source.get("buffer_size"), 50_000),
                 batch_size=_as_int(source.get("batch_size"), 256),
                 learning_rate=_as_float(source.get("learning_rate"), 2e-4),
@@ -370,6 +474,122 @@ class SnakeConfig:
                 use_grad_clip=_as_bool(source.get("use_grad_clip"), True),
                 grad_clip_norm=_as_float(source.get("grad_clip_norm"), 0.3),
                 use_actions_mask=_as_bool(source.get("use_actions_mask"), False),
+                mask_apply_prob_start=_as_float(
+                    source.get("mask_apply_prob_start"),
+                    1.0,
+                ),
+                mask_apply_prob_end=_as_float(
+                    source.get("mask_apply_prob_end"),
+                    1.0,
+                ),
+                mask_schedule_start_step=_as_int(
+                    source.get("mask_schedule_start_step"),
+                    0,
+                ),
+                mask_schedule_end_step=_as_int(
+                    source.get("mask_schedule_end_step"),
+                    0,
+                ),
+                use_hunger_priority_bias=_as_bool(
+                    source.get("use_hunger_priority_bias"),
+                    False,
+                ),
+                hunger_priority_start_ratio=_as_float(
+                    source.get("hunger_priority_start_ratio"),
+                    0.55,
+                ),
+                hunger_priority_max_scale=_as_float(
+                    source.get("hunger_priority_max_scale"),
+                    1.25,
+                ),
+                starvation_priority_scale=_as_float(
+                    source.get("starvation_priority_scale"),
+                    1.10,
+                ),
+                use_episode_outcome_stratified_replay=_as_bool(
+                    source.get("use_episode_outcome_stratified_replay"),
+                    False,
+                ),
+                episode_outcome_replay_fraction=_as_float(
+                    source.get("episode_outcome_replay_fraction"),
+                    0.30,
+                ),
+                episode_outcome_hit_wall_share=_as_float(
+                    source.get("episode_outcome_hit_wall_share"),
+                    0.35,
+                ),
+                episode_outcome_hit_self_share=_as_float(
+                    source.get("episode_outcome_hit_self_share"),
+                    0.35,
+                ),
+                episode_outcome_starvation_share=_as_float(
+                    source.get("episode_outcome_starvation_share"),
+                    0.30,
+                ),
+                episode_outcome_min_bucket_size=_as_int(
+                    source.get("episode_outcome_min_bucket_size"),
+                    256,
+                ),
+                use_safe_greedy_distill=_as_bool(
+                    source.get("use_safe_greedy_distill"),
+                    False,
+                ),
+                safe_greedy_distill_loss_weight=_as_float(
+                    source.get("safe_greedy_distill_loss_weight"),
+                    0.05,
+                ),
+                safe_greedy_distill_start_step=_as_int(
+                    source.get("safe_greedy_distill_start_step"),
+                    5_000,
+                ),
+                use_safe_gap_penalty=_as_bool(
+                    source.get("use_safe_gap_penalty"),
+                    False,
+                ),
+                safe_gap_penalty_weight=_as_float(
+                    source.get("safe_gap_penalty_weight"),
+                    0.05,
+                ),
+                safe_gap_penalty_margin=_as_float(
+                    source.get("safe_gap_penalty_margin"),
+                    0.25,
+                ),
+                safe_gap_penalty_start_step=_as_int(
+                    source.get("safe_gap_penalty_start_step"),
+                    5_000,
+                ),
+                use_failure_mode_aux_head=_as_bool(
+                    source.get("use_failure_mode_aux_head"),
+                    False,
+                ),
+                failure_mode_aux_loss_weight=_as_float(
+                    source.get("failure_mode_aux_loss_weight"),
+                    0.05,
+                ),
+                failure_mode_aux_start_step=_as_int(
+                    source.get("failure_mode_aux_start_step"),
+                    10_000,
+                ),
+                use_safety_aware_epsilon=_as_bool(
+                    source.get("use_safety_aware_epsilon"),
+                    False,
+                ),
+                safety_epsilon_trigger_rate=_as_float(
+                    source.get("safety_epsilon_trigger_rate"),
+                    0.08,
+                ),
+                safety_epsilon_boost=_as_float(
+                    source.get("safety_epsilon_boost"),
+                    0.10,
+                ),
+                safety_epsilon_max=_as_float(
+                    source.get("safety_epsilon_max"),
+                    0.14,
+                ),
+                safety_epsilon_ema_alpha=_as_float(
+                    source.get("safety_epsilon_ema_alpha"),
+                    0.15,
+                ),
                 mask_hunger_bias=_as_bool(source.get("mask_hunger_bias"), False),
                 mask_hunger_ratio=_as_float(source.get("mask_hunger_ratio"), 0.70),
                 mask_food_distance_bonus=_as_float(

@@ -2,6 +2,7 @@
 
 ## Overall Goal & Constraints
 - **Overall goal:** keep this repo a *minimal, reproducible, easy-to-modify* Snake RL baseline with a GPU-native training path (`TensorSnakeEnv` + pure PyTorch agent/training), without introducing an external RL framework dependency.
+- **Decision preference:** before asking the user to choose between options, first evaluate which option is most likely to achieve the core goal faster and better, and present that option as the default recommendation.
 - **Non-goals:** turning this into a general RL library; chasing SOTA performance at the expense of clarity/reproducibility; adding heavyweight dependencies or complex distributed training stacks; committing large run artifacts into git.
 - **Hard constraints (do not break silently):**
   - `mlsnake/core/` stays side-effect free (pure game logic) so unit tests and rollouts remain reproducible.
