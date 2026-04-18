@@ -19,6 +19,16 @@ def _read_json(path: str) -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
+def _read_first_json(experiment_dir: str, *relative_paths: str) -> dict[str, Any]:
+    """Read the first existing JSON artifact from a small fallback list."""
+
+    for rel_path in relative_paths:
+        data = _read_json(os.path.join(experiment_dir, rel_path))
+        if data:
+            return data
+    return {}
+
+
 def _nested(mapping: dict[str, Any], *keys: str) -> float | None:
     """Traverse nested dictionaries and coerce the leaf into a float."""
 
@@ -52,8 +62,21 @@ def build_experiment_row(experiment_dir: str) -> dict[str, Any]:
     if exp_name in {"analysis", "eval", "logs"}:
         exp_name = os.path.basename(os.path.dirname(abs_dir.rstrip(os.sep)))
 
-    training_stats = _read_json(os.path.join(experiment_dir, "training_stats.json"))
-    eval_summary = _read_json(os.path.join(experiment_dir, "eval_summary.json"))
+    training_stats = _read_first_json(
+        experiment_dir,
+        "training_stats.json",
+        os.path.join("analysis", "training_stats.json"),
+    )
+    eval_summary = _read_first_json(
+        experiment_dir,
+        "eval_summary.json",
+        os.path.join("analysis", "eval_summary.json"),
+    )
+    eval_summary_safe = _read_first_json(
+        experiment_dir,
+        "eval_summary_safe.json",
+        os.path.join("analysis", "eval_summary_safe.json"),
+    )
 
     episodes = _nested(eval_summary, "episodes")
     reasons_ratio = eval_summary.get("reasons_ratio")
@@ -76,6 +99,26 @@ def build_experiment_row(experiment_dir: str) -> dict[str, Any]:
     eval_std_foods = _nested(eval_summary, "foods", "std")
     eval_bottom_decile = _nested(eval_summary, "foods", "bottom_decile_mean")
     eval_p10_foods = _nested(eval_summary, "foods", "p10")
+    safe_eval_avg_foods = _nested(eval_summary_safe, "foods", "avg")
+    safe_eval_std_foods = _nested(eval_summary_safe, "foods", "std")
+    safe_eval_p10_foods = _nested(eval_summary_safe, "foods", "p10")
+    safe_eval_bottom_decile = _nested(
+        eval_summary_safe,
+        "foods",
+        "bottom_decile_mean",
+    )
+    safe_eval_avg_return = _nested(eval_summary_safe, "returns", "avg")
+
+    safe_greedy_uplift_foods = None
+    base_eval_avg_foods = _nested(eval_summary, "foods", "avg")
+    if base_eval_avg_foods is not None and safe_eval_avg_foods is not None:
+        safe_greedy_uplift_foods = float(safe_eval_avg_foods - base_eval_avg_foods)
+
+    safe_greedy_uplift_return = None
+    base_eval_avg_return = _nested(eval_summary, "returns", "avg")
+    if base_eval_avg_return is not None and safe_eval_avg_return is not None:
+        safe_greedy_uplift_return = float(safe_eval_avg_return - base_eval_avg_return)
+
     stability_pass = (
         starvation_ratio is not None
         and eval_std_foods is not None
@@ -90,11 +133,19 @@ def build_experiment_row(experiment_dir: str) -> dict[str, Any]:
         "train_late_foods": _nested(training_stats, "episode/foods", "trend", "late_mean"),
         "train_foods_std": _nested(training_stats, "episode/foods", "statistics", "std"),
         "train_late_return": _nested(training_stats, "episode/return", "trend", "late_mean"),
-        "eval_avg_foods": _nested(eval_summary, "foods", "avg"),
+        "train_reach20_step": _nested(training_stats, "episode/foods_ma100_step_reach_20"),
+        "eval_avg_foods": base_eval_avg_foods,
         "eval_std_foods": eval_std_foods,
         "eval_foods_p10": eval_p10_foods,
         "eval_foods_bottom_decile_mean": eval_bottom_decile,
-        "eval_avg_return": _nested(eval_summary, "returns", "avg"),
+        "eval_avg_return": base_eval_avg_return,
+        "safe_eval_avg_foods": safe_eval_avg_foods,
+        "safe_eval_std_foods": safe_eval_std_foods,
+        "safe_eval_foods_p10": safe_eval_p10_foods,
+        "safe_eval_foods_bottom_decile_mean": safe_eval_bottom_decile,
+        "safe_eval_avg_return": safe_eval_avg_return,
+        "safe_greedy_uplift_foods": safe_greedy_uplift_foods,
+        "safe_greedy_uplift_return": safe_greedy_uplift_return,
         "starvation_ratio": starvation_ratio,
         "hit_wall_ratio": hit_wall_ratio,
         "hit_self_ratio": hit_self_ratio,
@@ -147,12 +198,14 @@ def generate_experiment_comparison(
         lines.append("")
         lines.append(
             "| Experiment | Stable | Eval Avg Foods | Eval Std Foods | Eval Foods P10 | "
-            "Eval Bottom10% | Eval Avg Return | Train Late Foods | Train Foods Std | "
+            "Eval Bottom10% | Safe Avg Foods | Foods Uplift | Eval Avg Return | "
+            "Return Uplift | Train Late Foods | Reach20 Step | Train Foods Std | "
             "Starvation | Hit Wall | Hit Self |"
         )
         lines.append(
             "|------------|--------|----------------|----------------|----------------|"
-            "----------------|-----------------|------------------|-----------------|"
+            "----------------|----------------|--------------|-----------------|"
+            "---------------|------------------|--------------|-----------------|"
             "------------|----------|----------|"
         )
         for row in rows:
@@ -163,8 +216,12 @@ def generate_experiment_comparison(
                 f"{_format_metric(row['eval_std_foods'])} | "
                 f"{_format_metric(row['eval_foods_p10'])} | "
                 f"{_format_metric(row['eval_foods_bottom_decile_mean'])} | "
+                f"{_format_metric(row['safe_eval_avg_foods'])} | "
+                f"{_format_metric(row['safe_greedy_uplift_foods'])} | "
                 f"{_format_metric(row['eval_avg_return'], digits=3)} | "
+                f"{_format_metric(row['safe_greedy_uplift_return'], digits=3)} | "
                 f"{_format_metric(row['train_late_foods'])} | "
+                f"{_format_metric(row['train_reach20_step'], digits=0)} | "
                 f"{_format_metric(row['train_foods_std'])} | "
                 f"{_format_metric(row['starvation_ratio'], suffix='%') if row['starvation_ratio'] is not None else '-'} | "
                 f"{_format_metric(row['hit_wall_ratio'], suffix='%') if row['hit_wall_ratio'] is not None else '-'} | "

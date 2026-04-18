@@ -114,6 +114,26 @@ def analyze_volatility(values: List[float], window_size: int = 100) -> Dict[str,
     }
 
 
+def moving_average_reach_step(
+    series: List[Tuple[float, float]],
+    *,
+    threshold: float,
+    window_size: int = 100,
+) -> float | None:
+    """Return the first recorded step whose rolling mean reaches ``threshold``."""
+
+    if int(window_size) <= 0 or len(series) < int(window_size):
+        return None
+
+    values = [float(value) for _step, value in series]
+    steps = [float(step) for step, _value in series]
+    for end_idx in range(int(window_size), len(values) + 1):
+        window = values[end_idx - int(window_size) : end_idx]
+        if float(np.mean(window)) >= float(threshold):
+            return float(steps[end_idx - 1])
+    return None
+
+
 def select_key_series(
     metrics: Dict[str, List[Tuple[float, float]]],
 ) -> Dict[str, List[Tuple[float, float]] | Dict[str, List[Tuple[float, float]]] | None]:

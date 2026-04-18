@@ -94,6 +94,14 @@ def find_latest_log_dir(default_root: str) -> str | None:
     if not os.path.exists(default_root):
         return None
 
+    # When the caller already passed a concrete run directory, keep it intact
+    # instead of drilling into the newest metric-specific subdirectory.
+    if os.path.isdir(default_root):
+        direct_event_files = glob.glob(os.path.join(default_root, "events.out.tfevents.*"))
+        snapshot_cfg = os.path.join(default_root, "run_config.yaml")
+        if direct_event_files or os.path.isfile(snapshot_cfg):
+            return default_root
+
     candidates: list[tuple[float, str]] = []
     for name in os.listdir(default_root):
         run_dir = os.path.join(default_root, name)

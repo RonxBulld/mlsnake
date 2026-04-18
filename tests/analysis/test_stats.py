@@ -1,8 +1,10 @@
 from mlsnake.analysis.report import _append_suggestions
+from mlsnake.analysis.export import save_statistics_json
 from mlsnake.analysis.stats import (
     analyze_early_late_split,
     analyze_trend,
     calculate_statistics,
+    moving_average_reach_step,
     select_key_series,
 )
 
@@ -21,6 +23,25 @@ def test_analyze_trend_reports_positive_improvement():
     assert trend["early_mean"] == 0.0
     assert trend["late_mean"] == 2.0
     assert trend["improvement"] == 2.0
+
+
+def test_moving_average_reach_step_returns_first_step_crossing_threshold() -> None:
+    series = [(float(i), 0.0) for i in range(99)]
+    series.append((99.0, 40.0))
+
+    step = moving_average_reach_step(series, threshold=0.4, window_size=100)
+
+    assert step == 99.0
+
+
+def test_save_statistics_json_exports_episode_foods_milestone(tmp_path) -> None:
+    metrics = {"episode/foods": [(float(i), 25.0) for i in range(120)]}
+
+    output_path = save_statistics_json(metrics, str(tmp_path))
+    saved = __import__("json").loads((tmp_path / "training_stats.json").read_text(encoding="utf-8"))
+
+    assert output_path.endswith("training_stats.json")
+    assert saved["episode/foods_ma100_step_reach_20"] == 99.0
 
 
 def test_select_key_series_detects_rewards_steps_foods_reasons():
