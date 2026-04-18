@@ -1,0 +1,121 @@
+# Stage 5 safety-aware epsilon:
+# keep confirmed G3 fixed and add the recommended balanced controller.
+
+project_name: "Stage5_E2_SafetyEpsilonBalanced_Seed1"
+logger: "tensorboard"
+device: "cuda:0"
+
+env_seed: 1
+max_episode_steps: 500
+time_limit_is_terminal: true
+frame_stack: 4
+render: False
+render_mode: "human"
+fps: 50
+render_tensor_panel: False
+render_tensor_show_values: True
+auto_plot_food_curve: True
+food_curve_path: "./food_curve.png"
+food_curve_update_every_episodes: 100
+
+step_penalty: -0.003
+base_food_reward: 1.0
+len_bonus_coef: 0.04
+use_potential_shaping: true
+distance_coef: 0.02
+shape_gamma: 0.99
+food_speed_bonus_c: 0.25
+food_speed_bonus_T: 50
+use_hunger_gated_speed_bonus: true
+speed_hunger_start_ratio: 0.55
+speed_hunger_min_scale: 0.25
+speed_hunger_power: 2.0
+shape_anneal_from_steps: 1000000
+shape_anneal_duration_steps: 3000000
+speed_anneal_from_steps: 1000000
+speed_anneal_duration_steps: 3000000
+max_starvation_steps: 200
+
+algo: "qrdqn"
+kernels: [3, 3, 3]
+strides: [1, 1, 2]
+filters: [32, 64, 64]
+fc_hidden_sizes: [128, 64]
+activation: "silu"
+num_quantiles: 31
+cvar_alpha: 0.7
+qrdqn_target_agg: "cvar"
+qrdqn_target_cvar_alpha: 0.4
+use_noisy: true
+noisy_std_init: 0.5
+n_step: 1
+
+seed: 1
+buffer_size: 500000
+batch_size: 3072
+learning_rate: 0.00014
+lr_warmup_steps: 5000
+lr_decay_from_steps: 5000000
+lr_decay_steps: 15000000
+lr_final_factor: 0.2
+gamma: 0.99
+
+start_greedy: 0.35
+end_greedy: 0.02
+decay_step_greedy: 130000
+sync_frequency: 500
+training_frequency: 32
+running_steps: 1000000
+start_training: 5000
+episode_log_interval: 100
+
+use_grad_clip: True
+grad_clip_norm: 0.3
+use_actions_mask: False
+use_safety_aware_epsilon: True
+safety_epsilon_trigger_rate: 0.08
+safety_epsilon_boost: 0.10
+safety_epsilon_max: 0.14
+safety_epsilon_ema_alpha: 0.15
+use_amp: True
+
+short_ep_min_len: 60
+short_ep_penalty: -0.7
+short_ep_from_steps: 5000000
+starvation_extra_penalty: -0.5
+starvation_extra_from_steps: 5000000
+
+PER_alpha: 0.7
+PER_beta0: 0.6
+PER_beta_steps: 600000
+target_update_type: "soft"
+target_tau: 0.0015
+target_tau_warmup_value: 0.01
+target_tau_warmup_steps: 200000
+
+recency_bias: 0.30
+recency_power: 1.20
+
+num_envs: 256
+vector_backend: "gpu"
+vector_shared_memory: true
+
+log_dir: "./logs/experiments/stage5_e2_safety_epsilon_balanced_seed1/"
+model_dir: "./models/experiments/stage5_e2_safety_epsilon_balanced_seed1/"
+
+enable_training_visualizer: False
+visualizer_interval_episodes: 200
+visualizer_max_steps: 180
+visualizer_fps: 12
+visualizer_output_dir: "./logs/experiments/stage5_e2_safety_epsilon_balanced_seed1/previews/"
+visualizer_keep_last: 6
+visualizer_save_gif: True
+visualizer_log_to_tensorboard: True
+visualizer_history_size: 160
+visualizer_fig_width: 11.0
+visualizer_fig_height: 6.0
+visualizer_dpi: 110
+visualizer_eval_seed: 1337
+
+tui_enable: False
+tui_update_interval_steps: 200
