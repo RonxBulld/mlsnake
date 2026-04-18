@@ -6,7 +6,12 @@ import numpy as np
 import pytest
 import torch
 
-from mlsnake.training.runners.nstep import _NStepAdder, _StepItem, batched_nstep_return
+from mlsnake.training.runners.nstep import (
+    _NStepAdder,
+    _StepItem,
+    batched_nstep_priority_scale,
+    batched_nstep_return,
+)
 
 
 def _devices() -> list[torch.device]:
@@ -158,3 +163,104 @@ def test_all_tensors_on_device(device: torch.device) -> None:
     outputs = batched_nstep_return(rewards, dones, gamma=0.99)
 
     assert all(tensor.device == device for tensor in outputs)
+
+
+@pytest.mark.parametrize("device", _devices())
+def test_nstep_respects_requested_horizon_per_env(device: torch.device) -> None:
+    """Requested horizons should let one batch row emit shorter returns."""
+
+    rewards = torch.tensor(
+        [
+            [1.0, 2.0],
+            [10.0, 20.0],
+            [100.0, 200.0],
+        ],
+        dtype=torch.float32,
+        device=device,
+    )
+    dones = torch.zeros_like(rewards, dtype=torch.bool)
+    requested_n = torch.tensor([1, 3], dtype=torch.int64, device=device)
+
+    returns, effective_n, discounts = batched_nstep_return(
+        rewards,
+        dones,
+        gamma=0.5,
+        requested_n=requested_n,
+    )
+
+    assert torch.allclose(
+        returns,
+        torch.tensor([1.0, 62.0], dtype=torch.float32, device=device),
+    )
+    assert torch.equal(
+        effective_n,
+        torch.tensor([1, 3], dtype=torch.int64, device=device),
+    )
+    assert torch.allclose(
+        discounts,
+        torch.tensor([0.5, 0.125], dtype=torch.float32, device=device),
+    )
+
+
+def test_nstep_adder_uses_max_priority_scale_across_effective_horizon() -> None:
+    adder = _NStepAdder(n_step=3, gamma=0.99)
+    dummy_obs = np.zeros((4, 2, 2), dtype=np.uint8)
+
+    built = []
+    built.extend(
+        adder.push(
+            _StepItem(
+                obs=dummy_obs,
+                action=0,
+                reward=1.0,
+                next_obs=dummy_obs,
+                done=False,
+                priority_scale=1.1,
+            )
+        )
+    )
+    built.extend(
+        adder.push(
+            _StepItem(
+                obs=dummy_obs,
+                action=0,
+                reward=2.0,
+                next_obs=dummy_obs,
+                done=True,
+                priority_scale=1.4,
+            )
+        )
+    )
+    built.extend(
+        adder.push(
+            _StepItem(
+                obs=dummy_obs,
+                action=0,
+                reward=3.0,
+                next_obs=dummy_obs,
+                done=False,
+                priority_scale=2.0,
+            )
+        )
+    )
+
+    assert len(built) == 1
+    assert built[0].priority_scale == pytest.approx(1.4)
+
+
+@pytest.mark.parametrize("device", _devices())
+def test_batched_nstep_priority_scale_uses_max_over_effective_horizon(device: torch.device) -> None:
+    scales = torch.tensor(
+        [
+            [1.1, 1.0],
+            [1.4, 1.2],
+            [2.0, 1.8],
+        ],
+        dtype=torch.float32,
+        device=device,
+    )
+    effective_n = torch.tensor([2, 3], dtype=torch.int64, device=device)
+
+    out = batched_nstep_priority_scale(scales, effective_n)
+
+    assert torch.allclose(out, torch.tensor([1.4, 1.8], dtype=torch.float32, device=device))

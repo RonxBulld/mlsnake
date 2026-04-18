@@ -7,6 +7,10 @@ import torch
 
 from mlsnake.config.schema import SnakeConfig
 from mlsnake.models import DuelingQRDQN
+from mlsnake.state_conditioning import (
+    qrdqn_cvar_values,
+    resolve_effective_cvar_alpha,
+)
 
 from .dqn_agent import SnakePerDuelingDDQNAgent
 
@@ -101,31 +105,86 @@ class SnakePerQRDQNAgent(SnakePerDuelingDDQNAgent):
         )
         self.target_cvar_alpha = float(target_cvar_alpha)
         self.target_cvar_alpha = float(np.clip(self.target_cvar_alpha, 1e-3, 1.0))
+        self.use_state_conditional_cvar = bool(
+            getattr(agent_cfg, "use_state_conditional_cvar", False)
+        )
+        self.state_cvar_alpha_open = float(
+            getattr(agent_cfg, "state_cvar_alpha_open", self.cvar_alpha)
+        )
+        self.state_cvar_alpha_closed = float(
+            getattr(agent_cfg, "state_cvar_alpha_closed", self.cvar_alpha)
+        )
+        self.state_cvar_safe_action_threshold = int(
+            getattr(agent_cfg, "state_cvar_safe_action_threshold", 0)
+        )
+        self.state_cvar_hunger_trigger = float(
+            getattr(agent_cfg, "state_cvar_hunger_trigger", 1.0)
+        )
+        self.state_cvar_use_for_targets = bool(
+            getattr(agent_cfg, "state_cvar_use_for_targets", True)
+        )
         self.lower_tail_quantile_fraction = float(
             np.clip(agent_cfg.lower_tail_quantile_fraction, 0.0, 1.0)
         )
         self.lower_tail_quantile_weight = float(max(1.0, agent_cfg.lower_tail_quantile_weight))
+        self.use_failure_mode_aux_head = bool(agent_cfg.use_failure_mode_aux_head)
+        self.failure_mode_head = None
+        self._optim_params = list(self.online.parameters())
+        if self.use_failure_mode_aux_head:
+            self.failure_mode_head = torch.nn.Linear(int(self.online.latent_dim), 3).to(self.device)
+            self._optim_params = self._optim_params + list(self.failure_mode_head.parameters())
 
         base_lr = float(agent_cfg.learning_rate)
-        self.optimizer = torch.optim.Adam(self.online.parameters(), lr=base_lr, eps=1e-5)
+        self.optimizer = torch.optim.Adam(self._optim_params, lr=base_lr, eps=1e-5)
 
     def _get_taus(self) -> torch.Tensor:
         if not isinstance(self.taus, torch.Tensor) or self.taus.device != self.device:
             self.taus = self.taus.to(self.device)
         return self.taus
 
-    def _cvar_from_dist(self, dist: torch.Tensor, alpha: float) -> torch.Tensor:
-        """Aggregate (B,A,N) quantiles into scalar Q via CVaR or mean."""
-        if float(alpha) >= 1.0:
-            return dist.mean(dim=-1)
-        taus = self._get_taus()
-        mask = (taus <= float(alpha)).float()
-        if float(mask.sum().item()) <= 0.0:
-            return dist.mean(dim=-1)
-        mask = mask / mask.sum()
-        return (dist * mask.view(1, 1, -1)).sum(dim=-1)
+    def _cvar_from_dist(
+        self,
+        dist: torch.Tensor,
+        alpha: float | torch.Tensor,
+    ) -> torch.Tensor:
+        """Aggregate ``(B, A, N)`` quantiles into scalar action values."""
 
-    def act(self, obs: np.ndarray) -> int:
+        return qrdqn_cvar_values(dist, alpha, taus=self._get_taus())
+
+    def _effective_cvar_alpha(
+        self,
+        *,
+        safe_mask: Any | None = None,
+        hunger_ratio: Any | None = None,
+        batch_size: int | None = None,
+        default_alpha: float | None = None,
+        state_meta_valid: Any | None = None,
+    ) -> torch.Tensor:
+        """Resolve one action-selection alpha per state."""
+
+        return resolve_effective_cvar_alpha(
+            default_alpha=float(
+                self.cvar_alpha if default_alpha is None else default_alpha
+            ),
+            use_state_conditional_cvar=bool(self.use_state_conditional_cvar),
+            safe_mask=safe_mask,
+            hunger_ratio=hunger_ratio,
+            alpha_open=float(self.state_cvar_alpha_open),
+            alpha_closed=float(self.state_cvar_alpha_closed),
+            safe_action_threshold=int(self.state_cvar_safe_action_threshold),
+            hunger_trigger=float(self.state_cvar_hunger_trigger),
+            batch_size=batch_size,
+            state_meta_valid=state_meta_valid,
+            device=self.device,
+        )
+
+    def act(
+        self,
+        obs: np.ndarray,
+        *,
+        safe_mask: Any | None = None,
+        hunger_ratio: Any | None = None,
+    ) -> int:
         eps = float(self._epsilon())
         if np.random.rand() < eps:
             return int(np.random.randint(self.n_actions))
@@ -133,15 +192,31 @@ class SnakePerQRDQNAgent(SnakePerDuelingDDQNAgent):
             self._maybe_reset_noise()
             x = torch.as_tensor(obs, device=self.device).unsqueeze(0)
             dist = self.online(x)
-            q = self._cvar_from_dist(dist, float(self.cvar_alpha))
+            alpha = self._effective_cvar_alpha(
+                safe_mask=safe_mask,
+                hunger_ratio=hunger_ratio,
+                batch_size=1,
+            )
+            q = self._cvar_from_dist(dist, alpha)
             return int(q.argmax(dim=1).item())
 
-    def _q_values_batch(self, obs_batch: np.ndarray) -> torch.Tensor:
+    def _q_values_batch(
+        self,
+        obs_batch: np.ndarray,
+        *,
+        safe_mask: Any | None = None,
+        hunger_ratio: Any | None = None,
+    ) -> torch.Tensor:
         with torch.no_grad():
             self._maybe_reset_noise()
             x = torch.as_tensor(obs_batch, device=self.device)
             dist = self.online(x)
-            q = self._cvar_from_dist(dist, float(self.cvar_alpha))
+            alpha = self._effective_cvar_alpha(
+                safe_mask=safe_mask,
+                hunger_ratio=hunger_ratio,
+                batch_size=int(x.shape[0]),
+            )
+            q = self._cvar_from_dist(dist, alpha)
             return q
 
     def _learn_step(self) -> None:
@@ -155,8 +230,16 @@ class SnakePerQRDQNAgent(SnakePerDuelingDDQNAgent):
         rewards = batch["rewards"]
         dones = batch["terminals"].float()
         discounts = batch["discounts"]
+        teacher_actions = batch["teacher_actions"]
+        teacher_valid = batch["teacher_valid"]
+        episode_outcome_codes = batch["episode_outcome_codes"]
+        episode_outcome_valid = batch["episode_outcome_valid"]
+        next_safe_masks = batch["next_safe_masks"]
+        next_hunger_ratios = batch["next_hunger_ratios"]
+        next_state_meta_valid = batch["next_state_meta_valid"]
         weights = batch["weights"]
         indices = batch["indices"]
+        replay_stats = getattr(self.buffer, "last_sample_stats", {})
 
         taus = self._get_taus()
         n_q = int(self.num_quantiles)
@@ -167,13 +250,25 @@ class SnakePerQRDQNAgent(SnakePerDuelingDDQNAgent):
         )
 
         def _compute_loss():
-            dist = self.online(obs)
+            dist, latent = self.online.forward_with_latent(obs)
             dist_sa = dist.gather(1, actions.view(-1, 1, 1).expand(-1, 1, n_q)).squeeze(1)
 
             with torch.no_grad():
                 next_dist_online = self.online(next_obs)
-                if str(self.target_agg) == "cvar":
-                    next_q = self._cvar_from_dist(next_dist_online, float(self.target_cvar_alpha))
+                if bool(self.use_state_conditional_cvar) and bool(self.state_cvar_use_for_targets):
+                    next_alpha = self._effective_cvar_alpha(
+                        safe_mask=next_safe_masks,
+                        hunger_ratio=next_hunger_ratios,
+                        batch_size=int(next_obs.shape[0]),
+                        default_alpha=float(self.target_cvar_alpha),
+                        state_meta_valid=next_state_meta_valid,
+                    )
+                    next_q = self._cvar_from_dist(next_dist_online, next_alpha)
+                elif str(self.target_agg) == "cvar":
+                    next_q = self._cvar_from_dist(
+                        next_dist_online,
+                        float(self.target_cvar_alpha),
+                    )
                 else:
                     next_q = next_dist_online.mean(dim=-1)
                 next_actions = next_q.argmax(dim=1, keepdim=True)
@@ -197,20 +292,80 @@ class SnakePerQRDQNAgent(SnakePerDuelingDDQNAgent):
 
             loss_per_element = quantile_weight * huber
             loss_per_sample = loss_per_element.mean(dim=2).sum(dim=1)
-            loss = (loss_per_sample * weights).mean()
+            td_loss = (loss_per_sample * weights).mean()
 
             current_q = dist_sa.mean(dim=1)
             target_q = target_dist.mean(dim=1)
             td_expectation = target_q - current_q
-            return loss, td_expectation, current_q, target_q
+            policy_q = self._cvar_from_dist(dist, float(self.cvar_alpha))
+            distill_scaled, distill_raw, teacher_rate, active_samples = self._safe_greedy_distill_terms(
+                action_values=policy_q,
+                teacher_actions=teacher_actions,
+                teacher_valid=teacher_valid,
+            )
+            gap_scaled, gap_raw, gap_active_samples = self._safe_gap_penalty_terms(
+                action_values=policy_q,
+                teacher_actions=teacher_actions,
+                teacher_valid=teacher_valid,
+            )
+            if self.failure_mode_head is not None:
+                failure_logits = self.failure_mode_head(latent)
+            else:
+                failure_logits = latent.new_zeros((int(latent.shape[0]), 3))
+            failure_scaled, failure_raw, failure_valid_rate, _failure_active = self._failure_mode_aux_terms(
+                logits=failure_logits,
+                episode_outcome_codes=episode_outcome_codes,
+                episode_outcome_valid=episode_outcome_valid,
+            )
+            total_loss = td_loss + distill_scaled + gap_scaled + failure_scaled
+            return (
+                total_loss,
+                td_loss,
+                distill_raw,
+                teacher_rate,
+                active_samples,
+                gap_raw,
+                gap_active_samples,
+                failure_raw,
+                failure_valid_rate,
+                td_expectation,
+                current_q,
+                target_q,
+            )
 
         if self.use_amp:
             with self._autocast_cm():
-                loss, td, current_q, target_q = _compute_loss()
+                (
+                    total_loss,
+                    td_loss,
+                    distill_raw,
+                    teacher_rate,
+                    active_samples,
+                    gap_raw,
+                    gap_active_samples,
+                    failure_raw,
+                    failure_valid_rate,
+                    td,
+                    current_q,
+                    target_q,
+                ) = _compute_loss()
         else:
-            loss, td, current_q, target_q = _compute_loss()
+            (
+                total_loss,
+                td_loss,
+                distill_raw,
+                teacher_rate,
+                active_samples,
+                gap_raw,
+                gap_active_samples,
+                failure_raw,
+                failure_valid_rate,
+                td,
+                current_q,
+                target_q,
+            ) = _compute_loss()
 
-        lr = self._apply_optimizer_step(loss)
+        lr = self._apply_optimizer_step(total_loss)
 
         self._update_buffer_priorities(indices, td)
 
@@ -220,9 +375,21 @@ class SnakePerQRDQNAgent(SnakePerDuelingDDQNAgent):
             self._hard_update_if_due()
 
         self._log_learning_metrics(
-            loss=loss,
+            loss=td_loss,
             q_predict=current_q,
             q_target=target_q,
             td=td,
             lr=lr,
+            distill_loss=distill_raw,
+            teacher_rate=teacher_rate,
+            active_samples=active_samples,
+            safe_gap_loss=gap_raw,
+            safe_gap_active_samples=gap_active_samples,
+            failure_mode_loss=failure_raw,
+            failure_mode_valid_rate=failure_valid_rate,
+            replay_stratified_sample_fraction=(
+                float(replay_stats.get("stratified_sample_fraction"))
+                if isinstance(replay_stats, dict) and "stratified_sample_fraction" in replay_stats
+                else None
+            ),
         )

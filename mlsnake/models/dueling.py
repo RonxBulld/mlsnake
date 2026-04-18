@@ -69,6 +69,7 @@ class DuelingDQN(nn.Module):
             noisy_std_init=float(noisy_std_init),
         )
         last = hidden[-1] if len(hidden) > 0 else conv_out_dim
+        self.latent_dim = int(last)
         self.adv = make_mlp(
             [last],
             activation,
@@ -84,14 +85,24 @@ class DuelingDQN(nn.Module):
             noisy_std_init=float(noisy_std_init),
         )
 
-    def forward(self, obs: torch.Tensor) -> torch.Tensor:
+    def encode(self, obs: torch.Tensor) -> torch.Tensor:
+        """Encode observations into the shared post-trunk latent."""
+
         x = _normalize_obs(obs)
         x = self.conv(x)
         x = x.view(x.size(0), -1)
-        x = self.fc_trunk(x)
+        return self.fc_trunk(x)
+
+    def forward_from_latent(self, latent: torch.Tensor) -> torch.Tensor:
+        """Decode scalar Q-values from a shared latent tensor."""
+
+        x = latent
         adv = self.adv(x)
         val = self.val(x)
         return val + adv - adv.mean(dim=1, keepdim=True)
+
+    def forward(self, obs: torch.Tensor) -> torch.Tensor:
+        return self.forward_from_latent(self.encode(obs))
 
     def reset_noise(self) -> None:
         """Reset NoisyNet noise buffers (no-op for non-noisy models)."""
@@ -128,6 +139,7 @@ class DuelingQRDQN(nn.Module):
             noisy_std_init=float(noisy_std_init),
         )
         last = hidden[-1] if len(hidden) > 0 else conv_out_dim
+        self.latent_dim = int(last)
         self.adv = make_mlp(
             [last],
             activation,
@@ -143,12 +155,18 @@ class DuelingQRDQN(nn.Module):
             noisy_std_init=float(noisy_std_init),
         )
 
-    def forward(self, obs: torch.Tensor) -> torch.Tensor:
+    def encode(self, obs: torch.Tensor) -> torch.Tensor:
+        """Encode observations into the shared post-trunk latent."""
+
         x = _normalize_obs(obs)
         x = self.conv(x)
         x = x.view(x.size(0), -1)
-        x = self.fc_trunk(x)
+        return self.fc_trunk(x)
 
+    def forward_from_latent(self, latent: torch.Tensor) -> torch.Tensor:
+        """Decode quantile distributions from a shared latent tensor."""
+
+        x = latent
         b = x.size(0)
         n = self.num_quantiles
         a = self.n_actions
@@ -156,6 +174,15 @@ class DuelingQRDQN(nn.Module):
         adv = self.adv(x).view(b, a, n)
         val = self.val(x).view(b, 1, n)
         return val + adv - adv.mean(dim=1, keepdim=True)
+
+    def forward_with_latent(self, obs: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        """Return both the quantile output and the shared latent."""
+
+        latent = self.encode(obs)
+        return self.forward_from_latent(latent), latent
+
+    def forward(self, obs: torch.Tensor) -> torch.Tensor:
+        return self.forward_from_latent(self.encode(obs))
 
     def reset_noise(self) -> None:
         """Reset NoisyNet noise buffers (no-op for non-noisy models)."""

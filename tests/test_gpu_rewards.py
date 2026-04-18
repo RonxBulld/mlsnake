@@ -167,6 +167,68 @@ def test_hunger_shaping_boosts_shape_near_starvation_threshold() -> None:
     assert parts["shape"][1].item() > parts["shape"][0].item()
 
 
+def test_hunger_gated_speed_bonus_scales_speed_and_matches_scalar_reward_shaper() -> None:
+    reward_settings = RewardSettings(
+        food_speed_bonus_c=0.25,
+        food_speed_bonus_T=50,
+        use_hunger_gated_speed_bonus=True,
+        speed_hunger_start_ratio=0.5,
+        speed_hunger_min_scale=0.4,
+        speed_hunger_power=2.0,
+        max_starvation_steps=20,
+    )
+    env = TensorSnakeEnv(
+        num_envs=3,
+        width=10,
+        height=10,
+        max_episode_steps=50,
+        max_starvation_steps=20,
+        device="cpu",
+        frame_stack=1,
+        reward_settings=reward_settings,
+    )
+    shaper = RewardShaper(reward_settings)
+
+    prev_last_food_steps = torch.tensor([4, 18, 20], dtype=torch.int32)
+    parts = env._compute_rewards(
+        ate_food=torch.tensor([True, True, True]),
+        terminated=torch.tensor([False, False, False]),
+        hit_wall=torch.tensor([False, False, False]),
+        hit_self=torch.tensor([False, False, False]),
+        starvation=torch.tensor([False, False, False]),
+        score=torch.tensor([2, 2, 2], dtype=torch.int32),
+        prev_last_food_steps=prev_last_food_steps,
+        curr_distance=torch.tensor([3.0, 3.0, 3.0]),
+        next_distance=torch.tensor([2.0, 2.0, 2.0]),
+        has_curr_food=torch.tensor([True, True, True]),
+        has_next_food=torch.tensor([True, True, True]),
+        shape_factor=torch.ones(3, dtype=torch.float32),
+        speed_factor=torch.ones(3, dtype=torch.float32),
+    )
+
+    scalar_parts = [
+        shaper.compute_reward(
+            ate_food=True,
+            terminated=False,
+            reason=None,
+            score=2,
+            prev_last_food_steps=int(value.item()),
+            curr_distance=3.0,
+            next_distance=2.0,
+            shape_factor=1.0,
+            speed_factor=1.0,
+        )
+        for value in prev_last_food_steps
+    ]
+
+    assert parts["speed"][0].item() == pytest.approx(0.23, abs=1e-5)
+    assert parts["speed"][1].item() == pytest.approx(0.09856, abs=1e-5)
+    assert parts["speed"][2].item() == pytest.approx(0.06, abs=1e-5)
+    assert parts["speed"][1].item() < parts["speed"][0].item()
+    assert parts["speed"][2].item() < parts["speed"][1].item()
+    assert parts["speed"].tolist() == pytest.approx([item["speed"] for item in scalar_parts], abs=1e-5)
+
+
 def test_factor_schedule_matches_cpu_reference() -> None:
     """The tensor schedule should numerically match the CPU schedule."""
 

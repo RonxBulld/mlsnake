@@ -283,6 +283,7 @@ class SnakeEnv(SnakeStatsMixin, SnakeRenderMixin, gym.Env):
         self.state = new_state
         self.direction = new_dir
         self._prev_distance = next_distance
+        next_safety_info = self.action_safety_info()
 
         new_frame = self._get_single_frame()
         observation = self.frame_stacker.append(new_frame)
@@ -301,6 +302,18 @@ class SnakeEnv(SnakeStatsMixin, SnakeRenderMixin, gym.Env):
             "ate_food": ate_food,
             "reason": reason,
             "score": self.score,
+            "prev_last_food_steps": int(prev_last_food_steps),
+            "hunger_ratio": (
+                max(0.0, min(1.0, float(prev_last_food_steps) / float(self.max_starvation_steps)))
+                if int(self.max_starvation_steps) > 0
+                else 0.0
+            ),
+            "next_safe_mask": np.asarray(
+                next_safety_info["safe_mask"],
+                dtype=bool,
+            ).copy(),
+            "next_hunger_ratio": float(next_safety_info["hunger_ratio"]),
+            "next_state_meta_valid": True,
             "is_success": False if (terminated or truncated) else True,
             "r_total": float(reward),
             "r_food": float(r_food),

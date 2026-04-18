@@ -40,7 +40,7 @@ def print_training_header(
     cfg_path: str, config: SnakeConfig, agent: Any, logger: Any, plot_path: str
 ) -> int:
     """Print startup summary and return num_envs."""
-    print("环境创建成功！")
+    print("GPU-native 训练配置检查通过，将由 TensorSnakeEnv 创建并执行环境。")
     print(f"已启用自动绘制食物曲线，曲线图将保存至: {plot_path}")
     if getattr(logger, "log_dir", None):
         print(f"TensorBoard 日志目录: {logger.log_dir}")

@@ -1,10 +1,54 @@
-"""Shared helpers for optional training-time action safety constraints."""
+"""Shared helpers for action safety stats, masking, and exploration control."""
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any
 
 import torch
+
+
+@dataclass(frozen=True)
+class SafetyAwareEpsilonState:
+    """Pure controller output for safety-aware epsilon scheduling."""
+
+    ema_greedy_unsafe_rate: float
+    effective_epsilon: float
+    epsilon_boost: float
+
+
+def mask_application_probability(
+    *,
+    step: int,
+    start_prob: float,
+    end_prob: float,
+    start_step: int,
+    end_step: int,
+) -> float:
+    """Return the current action-mask application probability."""
+
+    if not (0.0 <= float(start_prob) <= 1.0):
+        raise ValueError(f"start_prob must be in [0, 1], got {start_prob}")
+    if not (0.0 <= float(end_prob) <= 1.0):
+        raise ValueError(f"end_prob must be in [0, 1], got {end_prob}")
+    if int(end_step) < int(start_step):
+        raise ValueError(
+            f"end_step must be >= start_step, got start={start_step}, end={end_step}"
+        )
+
+    curr_step = int(step)
+    first_step = int(start_step)
+    last_step = int(end_step)
+    if curr_step <= first_step:
+        return float(start_prob)
+    if curr_step >= last_step:
+        return float(end_prob)
+    if last_step == first_step:
+        return float(end_prob)
+
+    frac = (curr_step - first_step) / float(last_step - first_step)
+    frac = min(1.0, max(0.0, frac))
+    return float(start_prob) + frac * (float(end_prob) - float(start_prob))
 
 
 def _safe_rate(mask: torch.Tensor) -> float:
@@ -13,6 +57,169 @@ def _safe_rate(mask: torch.Tensor) -> float:
     if int(mask.numel()) == 0:
         return 0.0
     return float(mask.to(torch.float32).mean().item())
+
+
+def _validate_q_values(
+    q_values: torch.Tensor,
+    *,
+    n_actions: int | None = None,
+) -> int:
+    """Validate the common ``(B, A)`` Q-value contract."""
+
+    if q_values.ndim != 2:
+        raise ValueError(f"q_values must have shape (B, A), got {tuple(q_values.shape)}")
+    if n_actions is not None and int(q_values.shape[1]) != int(n_actions):
+        raise ValueError(
+            f"q_values action dim mismatch: expected {n_actions}, got {int(q_values.shape[1])}"
+        )
+    return int(q_values.shape[0])
+
+
+def _coerce_safe_mask(q_values: torch.Tensor, safe_mask: torch.Tensor) -> torch.Tensor:
+    """Convert and validate a safety mask against the Q-value batch."""
+
+    mask = torch.as_tensor(safe_mask, dtype=torch.bool, device=q_values.device)
+    if tuple(mask.shape) != tuple(q_values.shape):
+        raise ValueError(
+            "safe_mask shape mismatch: "
+            f"expected {tuple(q_values.shape)}, got {tuple(mask.shape)}"
+        )
+    return mask
+
+
+def epsilon_greedy_actions(
+    *,
+    q_values: torch.Tensor,
+    epsilon: float,
+    n_actions: int,
+) -> torch.Tensor:
+    """Choose batched epsilon-greedy actions without safety masking."""
+
+    batch_size = _validate_q_values(q_values, n_actions=n_actions)
+    greedy_actions = q_values.argmax(dim=1).to(torch.int64)
+    if float(epsilon) <= 0.0:
+        return greedy_actions
+
+    device = q_values.device
+    random_actions = torch.randint(0, int(n_actions), (batch_size,), device=device)
+    random_mask = torch.rand((batch_size,), device=device) < float(epsilon)
+    if bool(torch.all(random_mask)):
+        return random_actions
+    return torch.where(random_mask, random_actions, greedy_actions)
+
+
+def summarize_action_safety(
+    *,
+    q_values: torch.Tensor,
+    safe_mask: torch.Tensor,
+) -> dict[str, float]:
+    """Summarize immediate greedy-action safety without changing actions."""
+
+    _validate_q_values(q_values)
+    safe_mask_t = _coerce_safe_mask(q_values, safe_mask)
+    any_safe = safe_mask_t.any(dim=1)
+    greedy_actions = q_values.argmax(dim=1)
+    greedy_safe = safe_mask_t.gather(1, greedy_actions.view(-1, 1)).squeeze(1)
+    greedy_unsafe = any_safe & (~greedy_safe)
+    greedy_unsafe_rate = _safe_rate(greedy_unsafe)
+    return {
+        "greedy_unsafe_rate": greedy_unsafe_rate,
+        # Keep the legacy name so existing dashboards/tests remain compatible.
+        "masked_step_rate": greedy_unsafe_rate,
+        "no_safe_action_rate": _safe_rate(~any_safe),
+    }
+
+
+def safe_greedy_teacher_targets(
+    *,
+    q_values: torch.Tensor,
+    safe_mask: torch.Tensor,
+) -> tuple[torch.Tensor, torch.Tensor, dict[str, float]]:
+    """Return teacher actions for greedy-unsafe states with safe alternatives."""
+
+    _validate_q_values(q_values)
+    safe_mask_t = _coerce_safe_mask(q_values, safe_mask)
+    any_safe = safe_mask_t.any(dim=1)
+    greedy_actions = q_values.argmax(dim=1).to(torch.int64)
+    greedy_safe = safe_mask_t.gather(1, greedy_actions.view(-1, 1)).squeeze(1)
+    teacher_valid = any_safe & (~greedy_safe)
+
+    safe_only_q = q_values.masked_fill(~safe_mask_t, float("-inf"))
+    safe_actions = torch.where(
+        any_safe,
+        safe_only_q.argmax(dim=1).to(torch.int64),
+        greedy_actions,
+    )
+    teacher_actions = torch.where(teacher_valid, safe_actions, greedy_actions)
+    stats = summarize_action_safety(q_values=q_values, safe_mask=safe_mask_t)
+    return teacher_actions, teacher_valid.to(torch.bool), stats
+
+
+def safe_greedy_teacher_targets(
+    *,
+    q_values: torch.Tensor,
+    safe_mask: torch.Tensor,
+) -> tuple[torch.Tensor, torch.Tensor, dict[str, float]]:
+    """Return teacher actions for states where greedy is unsafe but fixable."""
+
+    _validate_q_values(q_values)
+    safe_mask_t = _coerce_safe_mask(q_values, safe_mask)
+    any_safe = safe_mask_t.any(dim=1)
+    greedy_actions = q_values.argmax(dim=1).to(torch.int64)
+    greedy_safe = safe_mask_t.gather(1, greedy_actions.view(-1, 1)).squeeze(1)
+    teacher_valid = any_safe & (~greedy_safe)
+
+    safe_only_q = q_values.masked_fill(~safe_mask_t, float("-inf"))
+    safe_actions = torch.where(
+        any_safe,
+        safe_only_q.argmax(dim=1).to(torch.int64),
+        greedy_actions,
+    )
+    teacher_actions = torch.where(teacher_valid, safe_actions, greedy_actions)
+    stats = summarize_action_safety(q_values=q_values, safe_mask=safe_mask_t)
+    return teacher_actions, teacher_valid.to(torch.bool), stats
+
+
+def update_safety_aware_epsilon(
+    *,
+    base_epsilon: float,
+    greedy_unsafe_rate: float,
+    ema_value: float | None,
+    trigger_rate: float,
+    epsilon_boost: float,
+    epsilon_max: float,
+    ema_alpha: float,
+) -> SafetyAwareEpsilonState:
+    """Return the next safety-aware epsilon state from pure scalar inputs."""
+
+    if not (0.0 <= float(trigger_rate) < 1.0):
+        raise ValueError(f"trigger_rate must be in [0, 1), got {trigger_rate}")
+    if float(epsilon_boost) < 0.0:
+        raise ValueError(f"epsilon_boost must be >= 0, got {epsilon_boost}")
+    if not (0.0 < float(ema_alpha) <= 1.0):
+        raise ValueError(f"ema_alpha must be in (0, 1], got {ema_alpha}")
+
+    rate = min(1.0, max(0.0, float(greedy_unsafe_rate)))
+    if ema_value is None:
+        ema_rate = rate
+    else:
+        ema_rate = (1.0 - float(ema_alpha)) * float(ema_value) + float(ema_alpha) * rate
+    ema_rate = min(1.0, max(0.0, ema_rate))
+
+    effective_epsilon = float(base_epsilon)
+    if ema_rate > float(trigger_rate) and float(epsilon_boost) > 0.0:
+        frac = (ema_rate - float(trigger_rate)) / max(1e-6, 1.0 - float(trigger_rate))
+        effective_epsilon = min(
+            float(epsilon_max),
+            float(base_epsilon) + float(epsilon_boost) * frac,
+        )
+
+    final_epsilon = max(float(base_epsilon), float(effective_epsilon))
+    return SafetyAwareEpsilonState(
+        ema_greedy_unsafe_rate=float(ema_rate),
+        effective_epsilon=float(final_epsilon),
+        epsilon_boost=float(final_epsilon - float(base_epsilon)),
+    )
 
 
 def masked_epsilon_greedy_actions(
@@ -34,21 +241,9 @@ def masked_epsilon_greedy_actions(
     random branch so the behavior stays defined for every state.
     """
 
-    if q_values.ndim != 2:
-        raise ValueError(f"q_values must have shape (B, A), got {tuple(q_values.shape)}")
-    if int(q_values.shape[1]) != int(n_actions):
-        raise ValueError(
-            f"q_values action dim mismatch: expected {n_actions}, got {int(q_values.shape[1])}"
-        )
-
+    batch_size = _validate_q_values(q_values, n_actions=n_actions)
     device = q_values.device
-    batch_size = int(q_values.shape[0])
-    safe_mask = torch.as_tensor(safe_mask, dtype=torch.bool, device=device)
-    if tuple(safe_mask.shape) != tuple(q_values.shape):
-        raise ValueError(
-            "safe_mask shape mismatch: "
-            f"expected {tuple(q_values.shape)}, got {tuple(safe_mask.shape)}"
-        )
+    safe_mask = _coerce_safe_mask(q_values, safe_mask)
 
     any_safe = safe_mask.any(dim=1)
     greedy_actions = q_values.argmax(dim=1)
@@ -106,11 +301,10 @@ def masked_epsilon_greedy_actions(
     else:
         chosen_actions = safe_greedy_actions
 
-    stats = {
-        "masked_step_rate": _safe_rate(masked_override),
-        "no_safe_action_rate": _safe_rate(~any_safe),
-        "hunger_bias_rate": _safe_rate(hunger_active),
-    }
+    stats = summarize_action_safety(q_values=q_values, safe_mask=safe_mask)
+    stats["masked_step_rate"] = _safe_rate(masked_override)
+    stats["greedy_unsafe_rate"] = _safe_rate(masked_override)
+    stats["hunger_bias_rate"] = _safe_rate(hunger_active)
     return chosen_actions.to(torch.int64), stats
 
 
@@ -122,15 +316,29 @@ def log_action_safety_metrics(agent: Any, stats: dict[str, float]) -> None:
         return
     step = int(getattr(agent, "global_step", 0))
     try:
-        logger.add_scalar("safety/masked_step_rate", float(stats["masked_step_rate"]), step)
-        logger.add_scalar(
-            "safety/no_safe_action_rate",
-            float(stats["no_safe_action_rate"]),
-            step,
-        )
-        logger.add_scalar("safety/hunger_bias_rate", float(stats["hunger_bias_rate"]), step)
+        metric_tags = {
+            "mask_apply_rate": "safety/mask_apply_rate",
+            "masked_step_rate": "safety/masked_step_rate",
+            "greedy_unsafe_rate": "safety/greedy_unsafe_rate",
+            "no_safe_action_rate": "safety/no_safe_action_rate",
+            "hunger_bias_rate": "safety/hunger_bias_rate",
+            "effective_epsilon": "safety/effective_epsilon",
+            "epsilon_boost": "safety/epsilon_boost",
+        }
+        for key, tag in metric_tags.items():
+            if key in stats:
+                logger.add_scalar(tag, float(stats[key]), step)
     except Exception:
         pass
 
 
-__all__ = ["log_action_safety_metrics", "masked_epsilon_greedy_actions"]
+__all__ = [
+    "SafetyAwareEpsilonState",
+    "epsilon_greedy_actions",
+    "log_action_safety_metrics",
+    "mask_application_probability",
+    "masked_epsilon_greedy_actions",
+    "safe_greedy_teacher_targets",
+    "summarize_action_safety",
+    "update_safety_aware_epsilon",
+]

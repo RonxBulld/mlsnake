@@ -5,8 +5,31 @@ from __future__ import annotations
 from typing import Any
 
 from mlsnake.training.runners.gpu_vector import train_gpu_vector_env
-from mlsnake.training.runners.single import train_single_env
-from mlsnake.training.runners.vector import train_vector_env
+
+
+def _ensure_gpu_native_training_loop(agent: Any) -> int:
+    """Reject deprecated CPU/Gymnasium training backends."""
+
+    num_envs = int(agent.config.vector.num_envs)
+    backend = str(agent.config.vector.vector_backend).lower()
+    device = str(getattr(agent, "device", "cpu")).lower()
+
+    if num_envs <= 1:
+        raise RuntimeError(
+            "GPU-native training requires num_envs > 1; "
+            "single-env CPU/Gymnasium training is no longer supported."
+        )
+    if backend != "gpu":
+        raise RuntimeError(
+            "GPU-native training requires vector_backend='gpu'; "
+            "CPU Gymnasium vector backends are no longer supported."
+        )
+    if not device.startswith("cuda"):
+        raise RuntimeError(
+            "GPU-native training requires a CUDA device; "
+            "CPU training is no longer supported."
+        )
+    return num_envs
 
 
 def run_training_loop(
@@ -19,36 +42,12 @@ def run_training_loop(
 ) -> None:
     """Dispatch to single-env or vector-env training based on config."""
 
-    num_envs = int(agent.config.vector.num_envs)
-    if num_envs <= 1:
-        train_single_env(
-            agent,
-            env,
-            total_env_steps,
-            progress_callback,
-            progress_interval,
-        )
-        return
-
-    backend = str(agent.config.vector.vector_backend).lower()
-    if backend == "gpu":
-        train_gpu_vector_env(
-            agent,
-            env,
-            total_env_steps,
-            num_envs=num_envs,
-            progress_callback=progress_callback,
-            progress_interval=progress_interval,
-        )
-        return
-
-    train_vector_env(
+    num_envs = _ensure_gpu_native_training_loop(agent)
+    train_gpu_vector_env(
         agent,
         env,
         total_env_steps,
         num_envs=num_envs,
-        backend=backend,
-        shared_memory=bool(agent.config.vector.vector_shared_memory),
         progress_callback=progress_callback,
         progress_interval=progress_interval,
     )

@@ -226,6 +226,8 @@ def test_tensor_env_matches_cpu_for_five_episodes(device: str) -> None:
         assert bool(tensor_trunc[0].item()) == cpu_trunc
         assert tensor_info["reason"][0] == cpu_info["reason"]
         assert bool(tensor_info["ate_food"][0].item()) == bool(cpu_info["ate_food"])
+        assert float(tensor_info["hunger_ratio"][0].item()) == pytest.approx(float(cpu_info["hunger_ratio"]))
+        assert int(tensor_info["prev_last_food_steps"][0].item()) == int(cpu_info["prev_last_food_steps"])
 
         if cpu_term or cpu_trunc:
             # Terminal observations must match the CPU step output exactly.

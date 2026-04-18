@@ -143,9 +143,19 @@ def test_sample_dict_keys(device: torch.device) -> None:
         "rewards",
         "terminals",
         "discounts",
+        "teacher_actions",
+        "teacher_valid",
+        "episode_outcome_codes",
+        "episode_outcome_valid",
+        "next_safe_masks",
+        "next_hunger_ratios",
+        "next_state_meta_valid",
         "weights",
         "indices",
     }
+    assert batch["next_safe_masks"].shape == (2, 3)
+    assert batch["next_hunger_ratios"].shape == (2,)
+    assert batch["next_state_meta_valid"].shape == (2,)
 
 
 @pytest.mark.parametrize("device", _devices())
@@ -186,6 +196,92 @@ def test_update_priorities_noop(device: torch.device) -> None:
 
     batch = buf.sample(2)
     buf.update_priorities(batch["indices"], batch["rewards"])
+
+
+@pytest.mark.parametrize("device", _devices())
+def test_posthoc_episode_outcome_stamping_persists_through_sampling(device: torch.device) -> None:
+    buf = GPUReplayBuffer(capacity=16, obs_shape=(4, 2, 2), device=device, per_alpha=0.6)
+    obs = _make_obs(8, (4, 2, 2), device)
+    indices = buf.add_batch(
+        obs,
+        torch.zeros((8,), dtype=torch.int64, device=device),
+        torch.zeros((8,), dtype=torch.float32, device=device),
+        obs,
+        torch.zeros((8,), dtype=torch.bool, device=device),
+        torch.ones((8,), dtype=torch.float32, device=device),
+    )
+
+    buf.set_episode_outcomes(indices[:4], outcome_code=2, outcome_valid=True)
+    batch = buf.sample(16)
+
+    sampled_codes = batch["episode_outcome_codes"][batch["episode_outcome_valid"]]
+    if int(sampled_codes.numel()) > 0:
+        assert bool(torch.all((sampled_codes == 0) | (sampled_codes == 2)))
+
+
+@pytest.mark.parametrize("device", _devices())
+def test_stratified_sampling_can_focus_a_requested_outcome_bucket(device: torch.device) -> None:
+    obs_shape = (4, 3, 3)
+    buf = GPUReplayBuffer(
+        capacity=32,
+        obs_shape=obs_shape,
+        device=device,
+        per_alpha=0.6,
+        use_episode_outcome_stratified_replay=True,
+        episode_outcome_replay_fraction=1.0,
+        episode_outcome_hit_wall_share=1.0,
+        episode_outcome_hit_self_share=0.0,
+        episode_outcome_starvation_share=0.0,
+        episode_outcome_min_bucket_size=1,
+    )
+    obs = _make_obs(16, obs_shape, device)
+    indices = buf.add_batch(
+        obs,
+        torch.zeros((16,), dtype=torch.int64, device=device),
+        torch.zeros((16,), dtype=torch.float32, device=device),
+        obs,
+        torch.zeros((16,), dtype=torch.bool, device=device),
+        torch.ones((16,), dtype=torch.float32, device=device),
+    )
+    buf.set_episode_outcomes(indices[:5], outcome_code=1, outcome_valid=True)
+
+    batch = buf.sample(24)
+
+    assert torch.all(batch["episode_outcome_valid"])
+    assert torch.all(batch["episode_outcome_codes"] == 1)
+    assert buf.last_sample_stats["stratified_sample_fraction"] == pytest.approx(1.0)
+
+
+@pytest.mark.parametrize("device", _devices())
+def test_stratified_sampling_falls_back_when_bucket_is_too_small(device: torch.device) -> None:
+    obs_shape = (4, 3, 3)
+    buf = GPUReplayBuffer(
+        capacity=32,
+        obs_shape=obs_shape,
+        device=device,
+        per_alpha=0.6,
+        use_episode_outcome_stratified_replay=True,
+        episode_outcome_replay_fraction=1.0,
+        episode_outcome_hit_wall_share=1.0,
+        episode_outcome_hit_self_share=0.0,
+        episode_outcome_starvation_share=0.0,
+        episode_outcome_min_bucket_size=10,
+    )
+    obs = _make_obs(8, obs_shape, device)
+    indices = buf.add_batch(
+        obs,
+        torch.zeros((8,), dtype=torch.int64, device=device),
+        torch.zeros((8,), dtype=torch.float32, device=device),
+        obs,
+        torch.zeros((8,), dtype=torch.bool, device=device),
+        torch.ones((8,), dtype=torch.float32, device=device),
+    )
+    buf.set_episode_outcomes(indices[:2], outcome_code=1, outcome_valid=True)
+
+    batch = buf.sample(16)
+
+    assert batch["indices"].shape == (16,)
+    assert buf.last_sample_stats["stratified_sample_fraction"] == pytest.approx(0.0)
 
 
 

@@ -8,10 +8,10 @@ import sys
 from mlsnake.agents.factory import build_agent
 from mlsnake.config.env_config import load_config
 from mlsnake.config.train_config import default_food_curve_path, resolve_train_config_path
-from mlsnake.env import SnakeEnv, SnakeEnvSettings
 from mlsnake.utils.logging import build_logger
 from mlsnake.utils.matplotlib_setup import setup_headless_matplotlib
 from mlsnake.utils.runtime import configure_torch_threads, set_global_seeds
+import torch
 
 from .io_helpers import (
     make_tui_viewer,
@@ -23,6 +23,41 @@ from .io_helpers import (
 from .loop import run_training_loop
 from .progress import TrainProgressReporter
 from .stop_event import _stop_event
+
+
+def _training_specs_from_config(config) -> tuple[tuple[int, int, int], int]:
+    """Derive stable training specs without constructing a CPU env."""
+
+    frame_stack = int(config.env.frame_stack)
+    height = int(config.env.height)
+    width = int(config.env.width)
+    return (4 * frame_stack, height, width), 3
+
+
+def _ensure_gpu_native_training_config(config) -> None:
+    """Reject deprecated CPU/Gymnasium training configurations."""
+
+    errors: list[str] = []
+    requested_device = str(config.runtime.device).lower()
+    backend = str(config.vector.vector_backend).lower()
+    num_envs = int(config.vector.num_envs)
+
+    if not requested_device.startswith("cuda"):
+        errors.append("device must start with 'cuda' for training")
+    if not torch.cuda.is_available():
+        errors.append("CUDA is required for training but torch.cuda.is_available() is false")
+    if backend != "gpu":
+        errors.append("vector_backend must be 'gpu' for training")
+    if num_envs <= 1:
+        errors.append("num_envs must be > 1 for GPU-native vectorized training")
+    if bool(config.visualizer.enable_training_visualizer):
+        errors.append("enable_training_visualizer must be false for GPU-native training")
+
+    if errors:
+        raise RuntimeError(
+            "GPU-native training is required and deprecated CPU training paths are disabled:\n- "
+            + "\n- ".join(errors)
+        )
 
 
 def run_training(cfg_path: str, *, script_file: str | None = None) -> None:
@@ -59,6 +94,7 @@ def run_training(cfg_path: str, *, script_file: str | None = None) -> None:
         auto_plot_food_curve=True,
         food_curve_path=plot_path,
     )
+    _ensure_gpu_native_training_config(config)
 
     set_global_seeds(int(config.runtime.seed))
     configure_torch_threads(config.runtime)
@@ -67,12 +103,12 @@ def run_training(cfg_path: str, *, script_file: str | None = None) -> None:
     visualizer = None
     logger = None
     try:
-        env = SnakeEnv(SnakeEnvSettings.from_sources(config.env, config.reward))
         logger = build_logger(config.runtime, config.paths)
+        obs_shape, n_actions = _training_specs_from_config(config)
         agent = build_agent(
             config,
-            obs_shape=tuple(int(v) for v in env.observation_space.shape),
-            n_actions=int(env.action_space.n),
+            obs_shape=obs_shape,
+            n_actions=n_actions,
             logger=logger,
         )
 

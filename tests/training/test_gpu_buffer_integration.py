@@ -12,6 +12,18 @@ from mlsnake.config import parse_config
 from mlsnake.replay import GPUReplayBuffer, PrioritizedReplayBuffer
 
 
+class _DummyLogger:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, float, int]] = []
+
+    def add_scalar(self, tag, value, step) -> None:
+        self.calls.append((tag, float(value), int(step)))
+
+    def add_scalars(self, tag, values, step) -> None:
+        for key, value in dict(values).items():
+            self.calls.append((f"{tag}/{key}", float(value), int(step)))
+
+
 def _agent_config(*, algo: str, backend: str) -> dict[str, object]:
     """Build a small valid flat config for agent-side integration tests."""
 
@@ -148,3 +160,142 @@ def test_gpu_agent_passes_recency_bias_into_gpu_buffer() -> None:
     assert isinstance(agent.buffer, GPUReplayBuffer)
     assert agent.buffer._recency_bias == pytest.approx(0.25)
     assert agent.buffer._recency_power == pytest.approx(2.0)
+
+
+@pytest.mark.parametrize("algo", ["dqn", "qrdqn"])
+def test_gpu_buffer_learn_step_logs_distillation_when_teacher_rows_exist(algo: str) -> None:
+    config = parse_config(
+        {
+            **_agent_config(algo=algo, backend="gpu"),
+            "use_safe_greedy_distill": True,
+            "safe_greedy_distill_loss_weight": 0.05,
+            "safe_greedy_distill_start_step": 0,
+        }
+    )
+    logger = _DummyLogger()
+    agent = build_agent(
+        config,
+        obs_shape=(16, 6, 6),
+        n_actions=3,
+        logger=logger,
+    )
+
+    assert isinstance(agent.buffer, GPUReplayBuffer)
+    batch_size = 96
+    obs = torch.randint(0, 255, (batch_size, 16, 6, 6), dtype=torch.uint8, device=agent.device)
+    next_obs = torch.randint(0, 255, (batch_size, 16, 6, 6), dtype=torch.uint8, device=agent.device)
+    actions = torch.randint(0, 3, (batch_size,), dtype=torch.int64, device=agent.device)
+    rewards = torch.randn((batch_size,), dtype=torch.float32, device=agent.device)
+    dones = torch.zeros((batch_size,), dtype=torch.bool, device=agent.device)
+    discounts = torch.full((batch_size,), 0.99, dtype=torch.float32, device=agent.device)
+    teacher_actions = torch.ones((batch_size,), dtype=torch.int64, device=agent.device)
+    teacher_valid = torch.ones((batch_size,), dtype=torch.bool, device=agent.device)
+    agent.buffer.add_batch(
+        obs,
+        actions,
+        rewards,
+        next_obs,
+        dones,
+        discounts,
+        None,
+        teacher_actions,
+        teacher_valid,
+    )
+
+    agent.global_step = 128
+    agent._learn_step()
+
+    logged_tags = {tag for tag, _value, _step in logger.calls}
+    assert "distill/loss" in logged_tags
+    assert "distill/teacher_rate" in logged_tags
+    assert "distill/active_samples" in logged_tags
+
+
+def test_qrdqn_failure_mode_aux_logs_and_uses_outcome_labels() -> None:
+    config = parse_config(
+        {
+            **_agent_config(algo="qrdqn", backend="gpu"),
+            "use_failure_mode_aux_head": True,
+            "failure_mode_aux_loss_weight": 0.05,
+            "failure_mode_aux_start_step": 0,
+        }
+    )
+    logger = _DummyLogger()
+    agent = build_agent(
+        config,
+        obs_shape=(16, 6, 6),
+        n_actions=3,
+        logger=logger,
+    )
+
+    assert isinstance(agent.buffer, GPUReplayBuffer)
+    batch_size = 96
+    obs = torch.randint(0, 255, (batch_size, 16, 6, 6), dtype=torch.uint8, device=agent.device)
+    next_obs = torch.randint(0, 255, (batch_size, 16, 6, 6), dtype=torch.uint8, device=agent.device)
+    actions = torch.randint(0, 3, (batch_size,), dtype=torch.int64, device=agent.device)
+    rewards = torch.randn((batch_size,), dtype=torch.float32, device=agent.device)
+    dones = torch.zeros((batch_size,), dtype=torch.bool, device=agent.device)
+    discounts = torch.full((batch_size,), 0.99, dtype=torch.float32, device=agent.device)
+    outcome_codes = torch.tensor(
+        ([1, 2, 3] * (batch_size // 3)) + [1] * (batch_size % 3),
+        dtype=torch.int64,
+        device=agent.device,
+    )
+    outcome_valid = torch.ones((batch_size,), dtype=torch.bool, device=agent.device)
+    agent.buffer.add_batch(
+        obs,
+        actions,
+        rewards,
+        next_obs,
+        dones,
+        discounts,
+        None,
+        None,
+        None,
+        outcome_codes,
+        outcome_valid,
+    )
+
+    agent.global_step = 128
+    agent._learn_step()
+
+    logged_tags = {tag for tag, _value, _step in logger.calls}
+    assert "aux/failure_mode_loss" in logged_tags
+    assert "aux/failure_mode_valid_rate" in logged_tags
+
+
+def test_gpu_learn_step_logs_stratified_sample_fraction_when_enabled() -> None:
+    config = parse_config(
+        {
+            **_agent_config(algo="dqn", backend="gpu"),
+            "use_episode_outcome_stratified_replay": True,
+            "episode_outcome_replay_fraction": 0.5,
+            "episode_outcome_hit_wall_share": 1.0,
+            "episode_outcome_hit_self_share": 0.0,
+            "episode_outcome_starvation_share": 0.0,
+            "episode_outcome_min_bucket_size": 1,
+        }
+    )
+    logger = _DummyLogger()
+    agent = build_agent(
+        config,
+        obs_shape=(16, 6, 6),
+        n_actions=3,
+        logger=logger,
+    )
+
+    batch_size = 96
+    obs = torch.randint(0, 255, (batch_size, 16, 6, 6), dtype=torch.uint8, device=agent.device)
+    next_obs = torch.randint(0, 255, (batch_size, 16, 6, 6), dtype=torch.uint8, device=agent.device)
+    actions = torch.randint(0, 3, (batch_size,), dtype=torch.int64, device=agent.device)
+    rewards = torch.randn((batch_size,), dtype=torch.float32, device=agent.device)
+    dones = torch.zeros((batch_size,), dtype=torch.bool, device=agent.device)
+    discounts = torch.full((batch_size,), 0.99, dtype=torch.float32, device=agent.device)
+    indices = agent.buffer.add_batch(obs, actions, rewards, next_obs, dones, discounts)
+    agent.buffer.set_episode_outcomes(indices[:24], outcome_code=1, outcome_valid=True)
+
+    agent.global_step = 128
+    agent._learn_step()
+
+    logged_tags = {tag for tag, _value, _step in logger.calls}
+    assert "replay/stratified_sample_fraction" in logged_tags

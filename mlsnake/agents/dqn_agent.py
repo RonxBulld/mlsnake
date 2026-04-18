@@ -113,6 +113,7 @@ class SnakePerDuelingDDQNAgent(_DqnLearningMixin):
         ).to(self.device)
         self.target.load_state_dict(self.online.state_dict())
         self.target.eval()
+        self._optim_params = list(self.online.parameters())
 
         base_lr = float(self.agent_config.learning_rate)
         warmup_steps = int(self.agent_config.lr_warmup_steps)
@@ -172,6 +173,24 @@ class SnakePerDuelingDDQNAgent(_DqnLearningMixin):
                 per_beta_steps=int(self.agent_config.per_beta_steps),
                 recency_bias=float(self.agent_config.recency_bias),
                 recency_power=float(self.agent_config.recency_power),
+                use_episode_outcome_stratified_replay=bool(
+                    self.agent_config.use_episode_outcome_stratified_replay
+                ),
+                episode_outcome_replay_fraction=float(
+                    self.agent_config.episode_outcome_replay_fraction
+                ),
+                episode_outcome_hit_wall_share=float(
+                    self.agent_config.episode_outcome_hit_wall_share
+                ),
+                episode_outcome_hit_self_share=float(
+                    self.agent_config.episode_outcome_hit_self_share
+                ),
+                episode_outcome_starvation_share=float(
+                    self.agent_config.episode_outcome_starvation_share
+                ),
+                episode_outcome_min_bucket_size=int(
+                    self.agent_config.episode_outcome_min_bucket_size
+                ),
             )
         else:
             self.buffer = PrioritizedReplayBuffer(
@@ -183,6 +202,24 @@ class SnakePerDuelingDDQNAgent(_DqnLearningMixin):
                 dtype=np.uint8,
                 recency_bias=float(self.agent_config.recency_bias),
                 recency_power=float(self.agent_config.recency_power),
+                use_episode_outcome_stratified_replay=bool(
+                    self.agent_config.use_episode_outcome_stratified_replay
+                ),
+                episode_outcome_replay_fraction=float(
+                    self.agent_config.episode_outcome_replay_fraction
+                ),
+                episode_outcome_hit_wall_share=float(
+                    self.agent_config.episode_outcome_hit_wall_share
+                ),
+                episode_outcome_hit_self_share=float(
+                    self.agent_config.episode_outcome_hit_self_share
+                ),
+                episode_outcome_starvation_share=float(
+                    self.agent_config.episode_outcome_starvation_share
+                ),
+                episode_outcome_min_bucket_size=int(
+                    self.agent_config.episode_outcome_min_bucket_size
+                ),
                 logger=logger,
             )
 
@@ -205,7 +242,14 @@ class SnakePerDuelingDDQNAgent(_DqnLearningMixin):
         self.episode = 0
         self._updates = 0
 
-    def act(self, obs: np.ndarray) -> int:
+    def act(
+        self,
+        obs: np.ndarray,
+        *,
+        safe_mask: Any | None = None,
+        hunger_ratio: Any | None = None,
+    ) -> int:
+        del safe_mask, hunger_ratio
         eps = float(self._epsilon())
         if np.random.rand() < eps:
             return int(np.random.randint(self.n_actions))
@@ -217,7 +261,14 @@ class SnakePerDuelingDDQNAgent(_DqnLearningMixin):
                 q = q.mean(dim=-1)
             return int(q.argmax(dim=1).item())
 
-    def _q_values_batch(self, obs_batch: np.ndarray) -> torch.Tensor:
+    def _q_values_batch(
+        self,
+        obs_batch: np.ndarray,
+        *,
+        safe_mask: Any | None = None,
+        hunger_ratio: Any | None = None,
+    ) -> torch.Tensor:
+        del safe_mask, hunger_ratio
         with torch.no_grad():
             self._maybe_reset_noise()
             x = torch.as_tensor(obs_batch, device=self.device)
@@ -249,5 +300,3 @@ class SnakePerDuelingDDQNAgent(_DqnLearningMixin):
         if self.tau_warmup_value is not None and int(self.global_step) < int(self.tau_warmup_steps):
             return float(self.tau_warmup_value)
         return float(self.tau)
-
-

@@ -32,6 +32,31 @@ def _hunger_shape_multiplier(config: RewardSettings, prev_last_food_steps: int) 
     return 1.0 + ramp * (max_multiplier - 1.0)
 
 
+def _hunger_gated_speed_multiplier(config: RewardSettings, prev_last_food_steps: int) -> float:
+    """Reduce the food speed bonus once hunger enters the risk zone."""
+
+    if not bool(config.use_hunger_gated_speed_bonus):
+        return 1.0
+    if int(config.max_starvation_steps) <= 0:
+        return 1.0
+
+    start_ratio = float(config.speed_hunger_start_ratio)
+    min_scale = float(config.speed_hunger_min_scale)
+    power = float(config.speed_hunger_power)
+    if start_ratio >= 1.0:
+        return 1.0
+
+    hunger_ratio = float(prev_last_food_steps) / float(config.max_starvation_steps)
+    hunger_ratio = max(0.0, min(1.0, hunger_ratio))
+    if hunger_ratio <= start_ratio:
+        return 1.0
+
+    ramp = (hunger_ratio - start_ratio) / max(1e-8, 1.0 - start_ratio)
+    ramp = max(0.0, min(1.0, ramp))
+    scaled = 1.0 - (1.0 - min_scale) * (ramp**power)
+    return max(min_scale, min(1.0, scaled))
+
+
 def compute_reward_breakdown(
     config: RewardSettings,
     *,
@@ -51,7 +76,15 @@ def compute_reward_breakdown(
 
         if int(config.food_speed_bonus_T) > 0:
             speed_term = 1.0 - float(ctx.prev_last_food_steps) / float(config.food_speed_bonus_T)
-            r_speed = (float(config.food_speed_bonus_c) * float(ctx.speed_factor)) * max(0.0, speed_term)
+            speed_multiplier = _hunger_gated_speed_multiplier(
+                config,
+                int(ctx.prev_last_food_steps),
+            )
+            r_speed = (
+                (float(config.food_speed_bonus_c) * float(ctx.speed_factor))
+                * max(0.0, speed_term)
+                * speed_multiplier
+            )
 
     if bool(config.use_potential_shaping) and (not bool(ctx.ate_food)) and (not bool(ctx.terminated)):
         if ctx.curr_distance is not None and ctx.next_distance is not None:
