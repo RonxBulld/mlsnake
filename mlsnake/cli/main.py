@@ -7,7 +7,7 @@ import sys
 
 def main(argv: list[str] | None = None, *, script_file: str | None = None) -> None:
     """Route to train, eval, or analyze subcommand."""
-    if argv is not None and argv and argv[0] in ("train", "eval", "analyze"):
+    if argv is not None and argv and argv[0] in ("train", "eval", "analyze", "sweep"):
         args = argv
     else:
         raw = argv if argv is not None else sys.argv
@@ -33,6 +33,10 @@ def main(argv: list[str] | None = None, *, script_file: str | None = None) -> No
         from mlsnake.cli.analyze_cmd import run
 
         run(rest, script_file=script_file)
+    elif sub == "sweep":
+        from mlsnake.cli.sweep_cmd import run
+
+        run(rest, script_file=script_file)
     else:
         print(f"未知子命令: {sub}")
         _print_usage()
@@ -41,8 +45,9 @@ def main(argv: list[str] | None = None, *, script_file: str | None = None) -> No
 
 def _print_usage() -> None:
     print(
-        "用法: mlsnake <train|eval|analyze> [选项...]\n"
+        "用法: mlsnake <train|eval|analyze|sweep> [选项...]\n"
         "  train   - 训练 DQN 模型\n"
         "  eval    - 评估已训练模型\n"
-        "  analyze - 分析训练结果（TensorBoard 日志）"
+        "  analyze - 分析训练结果（TensorBoard 日志）\n"
+        "  sweep   - 批量运行多个配置并聚合对比报告"
     )
