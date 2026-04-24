@@ -1,10 +1,12 @@
-MLSnake 项目指南
+MLSnake 架构说明
 ================
+
+> 入口与 quick start 见 `README.md`；硬约束见 `AGENTS.md`；本文档专注架构、模块边界与训练细节。
 
 简介
 ----
-- 以 Gymnasium + 纯 PyTorch 实现的贪吃蛇强化学习项目。
-- 特性：CHW uint8 观测、PER + Dueling Double DQN、软/硬目标网络、TensorBoard 日志、新近性加权采样、离线曲线。
+- GPU-native `TensorSnakeEnv` + 纯 PyTorch 训练路径（CPU/Gymnasium 仅作兼容 / 调试保留，视为 deprecated）。
+- 特性：CHW uint8 观测、PER + Dueling / QR-DQN + CVaR、软/硬目标网络、NoisyNet、safe-greedy distill、TensorBoard 日志、新近性加权采样、离线曲线。
 - 目标：精简、可复现、易改造，不依赖外部 RL 框架。
 
 目录结构
@@ -18,9 +20,10 @@ MLSnake 项目指南
 - `mlsnake/evaluation/`：评估应用层；负责 checkpoint 加载、评估 loop 与统计。
 - `mlsnake/analysis/`：训练结果分析与报告输出。
 - `mlsnake/visualization/`：训练期 GIF 预览与终端 TUI。
-- `mlsnake/cli/`：`train/eval/analyze` 命令入口。
-- `configs/snake_env_default.yaml`：统一配置文件。
-- `tests/`：Pytest 单元与集成测试，包含架构边界守卫。
+- `mlsnake/cli/`：`train/eval/analyze/sweep` 命令入口（sweep 为批量驱动）。
+- `configs/snake_env_default.yaml`：最小 baseline；`configs/snake_env_gpu.yaml` 是当前 mainline；`configs/regression_smoke.yaml` 供回归测试使用。
+- `configs/experiments/`：活跃实验配置；被 stage14+ 链替代的旧版已归档到 `_archive/`（详见 `docs/experiment_registry.md`）。
+- `tests/`：Pytest 单元与集成测试，包含架构边界守卫与可选的 baseline 回归测试（`pytest -m baseline`）。
 
 架构
 ----
@@ -153,3 +156,40 @@ MLSnake 项目指南
 - 无 CUDA：自动回退 CPU；可在配置中显式设置 `device: cpu`。
 - 服务器无图形：保持 `render: False`，通过 TensorBoard/PNG 观察训练。
 - 未安装 TensorBoard：日志器自动降级为 NoOp；安装 `pip install tensorboard` 启用。
+
+
+附录 A：v2.0 迁移历史
+-----------------
+
+> 本附录合并自原 `MIGRATION.md`。v2.0 把顶层分散的 facade+_impl 结构重构为单一主包 `mlsnake/`，按领域分层组织。迁移已完成，保留此附录供考古与命名答疑。
+
+### 路径映射
+
+| 旧路径 | 新路径 |
+|---|---|
+| `snake_core.py` / `snake_core_impl/` | `mlsnake/core/` |
+| `xuancesnakeenv.py` / `snake_env_impl/` | `mlsnake/env/` |
+| `dqn_models.py` / `dqn_models_impl/` | `mlsnake/models/` |
+| `replay_buffer.py` / `replay_buffer_impl/` | `mlsnake/replay/` |
+| `snake_agents.py` / `snake_agents_impl/` | `mlsnake/agents/` + `mlsnake/training/` |
+| `snake_visualizer.py` / `snake_visualizer_impl/` | `mlsnake/visualization/` |
+| `analyze_results_impl/` | `mlsnake/analysis/` |
+| `snake_env_config.yaml` | `configs/snake_env_default.yaml`（根目录 `snake_env_config.yaml` 仍作回退） |
+
+### 入口点
+
+- **训练**：`python train_snake_dqn.py` 或 `python -m mlsnake train`
+- **评估**：`python eval_snake_dqn.py` 或 `python -m mlsnake eval`
+- **分析**：`python analyze_training_results.py [log_dir]` 或 `python -m mlsnake analyze [log_dir]`
+- **批量**：`python -m mlsnake sweep <glob>`（Track 1.2 新增）
+
+### 设计决策
+
+| 决策点 | 选择 | 依据 |
+|---|---|---|
+| 薄包装实现 | 直接 import 调用 `cli.main` | 无 subprocess 开销，逻辑清晰 |
+| 入口点 | `python -m mlsnake` 为主，根目录保留薄包装 | 统一入口 + 兼容旧脚本/Docker |
+| 配置路径 | `configs/snake_env_default.yaml`，`SNAKE_CONFIG` 覆盖，回退 `snake_env_config.yaml` | 集中配置 + 平滑迁移 |
+| 环境类名 | `SnakeEnv` 主名，`XuanceSnakeEnv` 别名 | 语义清晰 + 向后兼容 |
+| 过渡期兼容 | 不做 deprecated re-export | v2.0 明确 breaking，简化维护 |
+| requirements.txt | 保留，与 pyproject.toml 同步 | Docker/CI 兼容 |
