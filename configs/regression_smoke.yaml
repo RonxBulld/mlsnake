@@ -1,0 +1,146 @@
+# Regression smoke: mirror of stage16_c0_m5_control_seed1_200k used by
+# tests/integration/test_baseline_lock.py (Track 1.3 baseline lock).
+#
+# Why not invent a new schedule: prior attempts that "scaled down" PER_beta,
+# target_tau_warmup, and buffer_size produced late_mean ≈ 0.5 at 200k steps
+# (10x lower than the registered stage16_c0_200k baseline of 9.21). The
+# training dynamics depend on those schedules crossing specific absolute
+# step counts, not their ratios — so the smoke mirrors stage16_c0 verbatim
+# and only overrides:
+#   * log_dir / model_dir → placeholder paths that the test fixture
+#     rewrites to tmp_path (avoids polluting the repo).
+#   * project_name        → Regression_Smoke (cosmetic).
+#
+# Wall-clock: ~1-1.5 min on RTX 4070 Ti 12 GB (well under the <10 min
+# Track 1.3 budget, so the gate can be extended to 3 seeds in the future
+# without blowing the budget).
+#
+# Catastrophic-regression gate (see test_baseline_lock.py):
+#   episode/foods.trend.late_mean >= 2.0
+# Historical stage16_c0 200k training late_mean ≈ 9.21 → ~4.6x headroom.
+
+project_name: "Regression_Smoke"
+logger: "tensorboard"
+device: "cuda:0"
+
+env_seed: 1
+max_episode_steps: 500
+time_limit_is_terminal: true
+frame_stack: 4
+render: False
+render_mode: "human"
+fps: 50
+render_tensor_panel: False
+render_tensor_show_values: False
+# Smoke should not emit offline curves or visualizer GIFs — those add disk
+# IO that slows the gate and is not exercised by a regression check.
+auto_plot_food_curve: False
+food_curve_path: "./food_curve.png"
+food_curve_update_every_episodes: 100
+
+step_penalty: -0.003
+base_food_reward: 1.0
+len_bonus_coef: 0.04
+use_potential_shaping: true
+distance_coef: 0.02
+shape_gamma: 0.99
+use_hunger_shaping: true
+hunger_shape_start_ratio: 0.55
+hunger_shape_max_multiplier: 1.6
+food_speed_bonus_c: 0.20
+food_speed_bonus_T: 50
+shape_anneal_from_steps: 1000000
+shape_anneal_duration_steps: 4000000
+speed_anneal_from_steps: 1000000
+speed_anneal_duration_steps: 2500000
+max_starvation_steps: 200
+
+algo: "qrdqn"
+kernels: [3, 3, 3]
+strides: [1, 1, 2]
+filters: [32, 64, 64]
+fc_hidden_sizes: [128, 64]
+activation: "silu"
+use_coord_channels: false
+num_quantiles: 31
+cvar_alpha: 0.7
+qrdqn_target_agg: "cvar"
+qrdqn_target_cvar_alpha: 0.5
+use_state_conditional_cvar: True
+state_cvar_alpha_open: 0.90
+state_cvar_alpha_closed: 0.35
+state_cvar_safe_action_threshold: 2
+state_cvar_hunger_trigger: 0.65
+state_cvar_use_for_targets: True
+use_noisy: true
+noisy_std_init: 0.5
+n_step: 1
+use_adaptive_n_step: False
+adaptive_n_step_open: 3
+adaptive_n_step_risk: 1
+adaptive_n_step_safe_action_threshold: 1
+adaptive_n_step_hunger_trigger: 0.70
+
+seed: 1
+buffer_size: 500000
+batch_size: 3072
+learning_rate: 0.00014
+lr_warmup_steps: 5000
+lr_decay_from_steps: 5000000
+lr_decay_steps: 15000000
+lr_final_factor: 0.2
+gamma: 0.99
+
+start_greedy: 0.35
+end_greedy: 0.02
+decay_step_greedy: 130000
+sync_frequency: 500
+training_frequency: 32
+running_steps: 200000
+start_training: 5000
+episode_log_interval: 100
+
+use_grad_clip: True
+grad_clip_norm: 0.3
+# Mainline feature flags: kept identical to stage16_c0 so the smoke exercises
+# every active code path a regression could break.
+use_actions_mask: False
+use_hunger_priority_bias: False
+use_episode_outcome_stratified_replay: False
+use_safe_greedy_distill: True
+safe_greedy_distill_loss_weight: 0.015
+safe_greedy_distill_start_step: 50000
+use_near_miss_replay: False
+use_safe_gap_penalty: False
+use_failure_mode_aux_head: False
+use_food_survival_aux_heads: False
+use_safety_aware_epsilon: False
+use_amp: True
+
+short_ep_min_len: 60
+short_ep_penalty: -0.7
+short_ep_from_steps: 5000000
+starvation_extra_penalty: -0.5
+starvation_extra_from_steps: 5000000
+
+PER_alpha: 0.7
+PER_beta0: 0.6
+PER_beta_steps: 800000
+target_update_type: "soft"
+target_tau: 0.0015
+target_tau_warmup_value: 0.01
+target_tau_warmup_steps: 200000
+
+recency_bias: 0.2
+recency_power: 1.0
+
+num_envs: 256
+vector_backend: "gpu"
+vector_shared_memory: true
+
+# Placeholder paths; the test fixture overrides these to tmp_path.
+log_dir: "/tmp/mlsnake/regression_smoke/logs/"
+model_dir: "/tmp/mlsnake/regression_smoke/models/"
+
+enable_training_visualizer: False
+tui_enable: False

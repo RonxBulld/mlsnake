@@ -23,3 +23,9 @@ mlsnake = "mlsnake.cli.main:main"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = [
+    "baseline: opt-in regression test that runs a short mainline training (~1-2 min on RTX 4070 Ti); select with `pytest -m baseline`.",
+]
+# Default suite excludes the `baseline` marker so `pytest -q` stays fast;
+# run `pytest -m baseline` (or `-m 'not baseline or baseline'` to include it).
+addopts = "-m 'not baseline'"
