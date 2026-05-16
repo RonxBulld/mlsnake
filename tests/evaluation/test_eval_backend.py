@@ -80,6 +80,9 @@ def _dummy_config() -> SimpleNamespace:
         ),
         reward=SimpleNamespace(),
         vector=SimpleNamespace(vector_backend="gpu"),
+        # Track 2: mirror typed-config surface so pipeline can read
+        # config.agent.use_reachability_channel without defensive getattr.
+        agent=SimpleNamespace(use_reachability_channel=False),
     )
 
 
