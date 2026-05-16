@@ -31,7 +31,8 @@ def _training_specs_from_config(config) -> tuple[tuple[int, int, int], int]:
     frame_stack = int(config.env.frame_stack)
     height = int(config.env.height)
     width = int(config.env.width)
-    return (4 * frame_stack, height, width), 3
+    channels_per_frame = 5 if bool(getattr(config.agent, "use_reachability_channel", False)) else 4
+    return (channels_per_frame * frame_stack, height, width), 3
 
 
 def _ensure_gpu_native_training_config(config) -> None:
