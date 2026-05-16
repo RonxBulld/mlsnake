@@ -208,6 +208,10 @@ class AgentConfig:
     use_safe_greedy_distill: bool = False
     safe_greedy_distill_loss_weight: float = 0.05
     safe_greedy_distill_start_step: int = 5_000
+    use_near_miss_replay: bool = False
+    near_miss_replay_fraction: float = 0.20
+    near_miss_gap_threshold: float = 0.15
+    near_miss_hunger_threshold: float = 0.65
     use_safe_gap_penalty: bool = False
     safe_gap_penalty_weight: float = 0.05
     safe_gap_penalty_margin: float = 0.25
@@ -215,11 +219,22 @@ class AgentConfig:
     use_failure_mode_aux_head: bool = False
     failure_mode_aux_loss_weight: float = 0.05
     failure_mode_aux_start_step: int = 10_000
+    use_food_survival_aux_heads: bool = False
+    food_survival_aux_loss_weight: float = 0.02
+    food_survival_aux_start_step: int = 10_000
+    food_within_k_steps: int = 15
+    survival_horizon_steps: int = 40
     use_safety_aware_epsilon: bool = False
     safety_epsilon_trigger_rate: float = 0.08
     safety_epsilon_boost: float = 0.10
     safety_epsilon_max: float = 0.14
     safety_epsilon_ema_alpha: float = 0.15
+    # Track 3: per-step reward for preserving safe action options.
+    # Counts how many of {left, straight, right} lead to non-wall/non-body
+    # cells and penalizes the agent when this count drops.
+    use_safety_margin_reward: bool = False
+    safety_margin_gain: float = 0.005
+    safety_margin_loss: float = -0.02
     mask_hunger_bias: bool = False
     mask_hunger_ratio: float = 0.70
     mask_food_distance_bonus: float = 0.15
@@ -551,6 +566,22 @@ class SnakeConfig:
                     source.get("safe_greedy_distill_start_step"),
                     5_000,
                 ),
+                use_near_miss_replay=_as_bool(
+                    source.get("use_near_miss_replay"),
+                    False,
+                ),
+                near_miss_replay_fraction=_as_float(
+                    source.get("near_miss_replay_fraction"),
+                    0.20,
+                ),
+                near_miss_gap_threshold=_as_float(
+                    source.get("near_miss_gap_threshold"),
+                    0.15,
+                ),
+                near_miss_hunger_threshold=_as_float(
+                    source.get("near_miss_hunger_threshold"),
+                    0.65,
+                ),
                 use_safe_gap_penalty=_as_bool(
                     source.get("use_safe_gap_penalty"),
                     False,
@@ -579,6 +610,26 @@ class SnakeConfig:
                     source.get("failure_mode_aux_start_step"),
                     10_000,
                 ),
+                use_food_survival_aux_heads=_as_bool(
+                    source.get("use_food_survival_aux_heads"),
+                    False,
+                ),
+                food_survival_aux_loss_weight=_as_float(
+                    source.get("food_survival_aux_loss_weight"),
+                    0.02,
+                ),
+                food_survival_aux_start_step=_as_int(
+                    source.get("food_survival_aux_start_step"),
+                    10_000,
+                ),
+                food_within_k_steps=_as_int(
+                    source.get("food_within_k_steps"),
+                    15,
+                ),
+                survival_horizon_steps=_as_int(
+                    source.get("survival_horizon_steps"),
+                    40,
+                ),
                 use_safety_aware_epsilon=_as_bool(
                     source.get("use_safety_aware_epsilon"),
                     False,
@@ -598,6 +649,18 @@ class SnakeConfig:
                 safety_epsilon_ema_alpha=_as_float(
                     source.get("safety_epsilon_ema_alpha"),
                     0.15,
+                ),
+                use_safety_margin_reward=_as_bool(
+                    source.get("use_safety_margin_reward"),
+                    False,
+                ),
+                safety_margin_gain=_as_float(
+                    source.get("safety_margin_gain"),
+                    0.005,
+                ),
+                safety_margin_loss=_as_float(
+                    source.get("safety_margin_loss"),
+                    -0.02,
                 ),
                 mask_hunger_bias=_as_bool(source.get("mask_hunger_bias"), False),
                 mask_hunger_ratio=_as_float(source.get("mask_hunger_ratio"), 0.70),

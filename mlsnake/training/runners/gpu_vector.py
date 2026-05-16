@@ -20,10 +20,12 @@ from mlsnake.training.action_mask import (
     log_action_safety_metrics,
     mask_application_probability,
     masked_epsilon_greedy_actions,
+    near_miss_replay_mask,
     safe_greedy_teacher_targets,
     summarize_action_safety,
     update_safety_aware_epsilon,
 )
+from mlsnake.training.episode_aux import food_survival_aux_labels
 from mlsnake.training.progress import SPSEstimator, emit_episode_end_progress, emit_step_progress
 from mlsnake.training.episode_outcome import (
     log_episode_outcome_metrics,
@@ -41,6 +43,51 @@ from mlsnake.training.runners.nstep import (
     batched_nstep_teacher_metadata,
 )
 from mlsnake.training.stop_event import _stop_event
+
+
+def _count_safe_actions(
+    tenv: Any,
+    head_y: torch.Tensor,
+    head_x: torch.Tensor,
+) -> torch.Tensor:
+    """Count how many of {left, straight, right} are safe from the head.
+
+    A position is safe if it is within the board, not a wall, and not
+    occupied by any body cell (the head itself is excluded from the
+    obstacle set so the 'straight-ahead' cell behind the head is not
+    considered body).
+    """
+
+    n = int(head_y.shape[0])
+    # 3 possible actions: 0=left, 1=straight, 2=right.
+    # Relative directions with Direction enumeration: 0=up, 1=right, 2=down, 3=left.
+    # new_dir = (current + (action - 1)) % 4
+    actions = torch.tensor([0, 1, 2], device=tenv.device, dtype=torch.int64)
+    new_dir = (tenv.directions[:, None] + actions[None, :] - 1) % 4  # (N, 3)
+    cand_y = head_y[:, None] + tenv._dir_dy[new_dir]                  # (N, 3)
+    cand_x = head_x[:, None] + tenv._dir_dx[new_dir]                  # (N, 3)
+
+    # Guard indexing with clamp; out-of-bounds cells are discarded by
+    # the explicit in_bounds mask below.
+    in_bounds = (
+        (cand_y >= 0) & (cand_y < tenv.height)
+        & (cand_x >= 0) & (cand_x < tenv.width)
+    )
+    batch_idx = torch.arange(n, device=tenv.device)[:, None]
+    values = tenv.grid[
+        batch_idx,
+        cand_y.clamp(0, tenv.height - 1),
+        cand_x.clamp(0, tenv.width - 1),
+    ]  # (N, 3)
+
+    not_wall = values != tenv.WALL
+    # The head cell (grid == length) is safe; all other positive cells are body.
+    not_body = ~(
+        (values > 0)
+        & (values != tenv.snake_lengths[:, None].to(values.dtype))
+    )
+    safe = in_bounds & not_wall & not_body
+    return safe.sum(dim=1).to(torch.int32)
 
 
 def _count_learning_updates(
@@ -98,6 +145,7 @@ def _buffer_add_batch_compat(
     priority_scales: torch.Tensor,
     teacher_actions: torch.Tensor,
     teacher_valid: torch.Tensor,
+    near_miss: torch.Tensor,
     *,
     next_safe_masks: torch.Tensor,
     next_hunger_ratios: torch.Tensor,
@@ -116,6 +164,7 @@ def _buffer_add_batch_compat(
             priority_scales,
             teacher_actions,
             teacher_valid,
+            near_miss,
             next_safe_masks=next_safe_masks,
             next_hunger_ratios=next_hunger_ratios,
             next_state_meta_valid=next_state_meta_valid,
@@ -143,13 +192,21 @@ def _act_batch(
     distance_delta: torch.Tensor | None = None,
     hunger_ratio: torch.Tensor | None = None,
     distill_enabled: bool = False,
-) -> tuple[torch.Tensor, dict[str, float] | None, torch.Tensor | None, torch.Tensor | None]:
+    near_miss_enabled: bool = False,
+) -> tuple[
+    torch.Tensor,
+    dict[str, float] | None,
+    torch.Tensor | None,
+    torch.Tensor | None,
+    torch.Tensor | None,
+]:
     """Vectorized epsilon-greedy action selection that stays on the device."""
 
     base_eps = float(agent._epsilon())
     agent._effective_epsilon = float(base_eps)
     teacher_actions = None
     teacher_valid = None
+    near_miss = None
     if safe_mask is None:
         q = agent._q_values_batch(obs_batch)
         return (
@@ -158,6 +215,7 @@ def _act_batch(
                 epsilon=base_eps,
                 n_actions=int(agent.n_actions),
             ),
+            None,
             None,
             None,
             None,
@@ -191,11 +249,27 @@ def _act_batch(
             ),
         )
 
-    if distill_enabled:
+    teacher_required = (
+        distill_enabled
+        or bool(getattr(agent_cfg, "use_safe_gap_penalty", False))
+        or near_miss_enabled
+    )
+    if teacher_required:
         teacher_actions, teacher_valid, _ = safe_greedy_teacher_targets(
             q_values=q,
             safe_mask=safe_mask,
         )
+        if near_miss_enabled and teacher_actions is not None and teacher_valid is not None:
+            near_miss = near_miss_replay_mask(
+                q_values=q,
+                teacher_actions=teacher_actions,
+                teacher_valid=teacher_valid,
+                hunger_ratio=torch.zeros((int(q.shape[0]),), dtype=torch.float32, device=q.device)
+                if hunger_ratio is None
+                else hunger_ratio,
+                gap_threshold=float(getattr(agent_cfg, "near_miss_gap_threshold", 0.15)),
+                hunger_threshold=float(getattr(agent_cfg, "near_miss_hunger_threshold", 0.65)),
+            )
 
     if bool(getattr(agent_cfg, "use_actions_mask", False)):
         mask_prob = mask_application_probability(
@@ -231,7 +305,7 @@ def _act_batch(
         stats["mask_apply_rate"] = 1.0 if apply_mask else 0.0
         if state_cvar_stats is not None:
             stats.update(state_cvar_stats)
-        return chosen, stats, teacher_actions, teacher_valid
+        return chosen, stats, teacher_actions, teacher_valid, near_miss
 
     stats = summarize_action_safety(q_values=q, safe_mask=safe_mask)
     stats.pop("masked_step_rate", None)
@@ -259,7 +333,7 @@ def _act_batch(
     )
     if state_cvar_stats is not None:
         stats.update(state_cvar_stats)
-    return chosen, stats, teacher_actions, teacher_valid
+    return chosen, stats, teacher_actions, teacher_valid, near_miss
 
 
 def _next_obs_for_replay(
@@ -295,6 +369,8 @@ def _init_batched_nstep_state(obs_batch: torch.Tensor, n_step: int) -> dict[str,
         "priority_scales": torch.ones((n_step, n_envs), dtype=torch.float32, device=obs_batch.device),
         "teacher_actions": torch.zeros((n_step, n_envs), dtype=torch.int64, device=obs_batch.device),
         "teacher_valid": torch.zeros((n_step, n_envs), dtype=torch.bool, device=obs_batch.device),
+        "near_miss": torch.zeros((n_step, n_envs), dtype=torch.bool, device=obs_batch.device),
+        "ate_food": torch.zeros((n_step, n_envs), dtype=torch.bool, device=obs_batch.device),
         "next_safe_masks": torch.zeros((n_step, n_envs, 3), dtype=torch.bool, device=obs_batch.device),
         "next_hunger_ratios": torch.zeros((n_step, n_envs), dtype=torch.float32, device=obs_batch.device),
         "next_state_meta_valid": torch.zeros((n_step, n_envs), dtype=torch.bool, device=obs_batch.device),
@@ -313,6 +389,8 @@ def _record_batched_nstep(
     priority_scales: torch.Tensor,
     teacher_actions: torch.Tensor,
     teacher_valid: torch.Tensor,
+    near_miss: torch.Tensor,
+    ate_food: torch.Tensor,
     next_safe_masks: torch.Tensor,
     next_hunger_ratios: torch.Tensor,
     next_state_meta_valid: torch.Tensor,
@@ -332,6 +410,8 @@ def _record_batched_nstep(
         state["priority_scales"][1:].copy_(state["priority_scales"][:-1].clone())
         state["teacher_actions"][1:].copy_(state["teacher_actions"][:-1].clone())
         state["teacher_valid"][1:].copy_(state["teacher_valid"][:-1].clone())
+        state["near_miss"][1:].copy_(state["near_miss"][:-1].clone())
+        state["ate_food"][1:].copy_(state["ate_food"][:-1].clone())
         state["next_safe_masks"][1:].copy_(state["next_safe_masks"][:-1].clone())
         state["next_hunger_ratios"][1:].copy_(state["next_hunger_ratios"][:-1].clone())
         state["next_state_meta_valid"][1:].copy_(state["next_state_meta_valid"][:-1].clone())
@@ -345,6 +425,8 @@ def _record_batched_nstep(
     state["priority_scales"][0].copy_(priority_scales)
     state["teacher_actions"][0].copy_(teacher_actions)
     state["teacher_valid"][0].copy_(teacher_valid)
+    state["near_miss"][0].copy_(near_miss)
+    state["ate_food"][0].copy_(ate_food)
     state["next_safe_masks"][0].copy_(next_safe_masks)
     state["next_hunger_ratios"][0].copy_(next_hunger_ratios)
     state["next_state_meta_valid"][0].copy_(next_state_meta_valid)
@@ -364,7 +446,7 @@ def _emit_batched_nstep_replay(
     agent: Any,
     state: dict[str, torch.Tensor],
     episode_ends: torch.Tensor,
-) -> tuple[torch.Tensor, torch.Tensor] | None:
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor] | None:
     """Emit every replay transition made available by the updated history window."""
 
     counts = state["counts"]
@@ -379,6 +461,8 @@ def _emit_batched_nstep_replay(
     priority_scale_batches: list[torch.Tensor] = []
     teacher_action_batches: list[torch.Tensor] = []
     teacher_valid_batches: list[torch.Tensor] = []
+    near_miss_batches: list[torch.Tensor] = []
+    ate_food_batches: list[torch.Tensor] = []
     next_safe_mask_batches: list[torch.Tensor] = []
     next_hunger_ratio_batches: list[torch.Tensor] = []
     next_state_meta_valid_batches: list[torch.Tensor] = []
@@ -432,6 +516,8 @@ def _emit_batched_nstep_replay(
         priority_scale_batches.append(priority_scales[emit_mask])
         teacher_action_batches.append(teacher_actions[emit_mask])
         teacher_valid_batches.append(teacher_valid[emit_mask])
+        near_miss_batches.append(state["near_miss"][start_idx, emit_mask])
+        ate_food_batches.append(state["ate_food"][start_idx, emit_mask])
         next_safe_mask_batches.append(next_safe_masks[emit_mask])
         next_hunger_ratio_batches.append(next_hunger_ratios[emit_mask])
         next_state_meta_valid_batches.append(next_state_meta_valid[emit_mask])
@@ -451,11 +537,12 @@ def _emit_batched_nstep_replay(
         torch.cat(priority_scale_batches, dim=0),
         torch.cat(teacher_action_batches, dim=0),
         torch.cat(teacher_valid_batches, dim=0),
+        torch.cat(near_miss_batches, dim=0),
         next_safe_masks=torch.cat(next_safe_mask_batches, dim=0),
         next_hunger_ratios=torch.cat(next_hunger_ratio_batches, dim=0),
         next_state_meta_valid=torch.cat(next_state_meta_valid_batches, dim=0),
     )
-    return replay_indices, torch.cat(env_id_batches, dim=0)
+    return replay_indices, torch.cat(env_id_batches, dim=0), torch.cat(ate_food_batches, dim=0)
 
 
 def train_gpu_vector_env(
@@ -520,13 +607,27 @@ def train_gpu_vector_env(
         getattr(agent_cfg, "use_state_conditional_cvar", False)
     )
     use_safe_greedy_distill = bool(getattr(agent_cfg, "use_safe_greedy_distill", False))
+    use_safe_gap_penalty = bool(getattr(agent_cfg, "use_safe_gap_penalty", False))
+    use_near_miss_replay = bool(getattr(agent_cfg, "use_near_miss_replay", False))
+    use_food_survival_aux_heads = bool(
+        getattr(agent_cfg, "use_food_survival_aux_heads", False)
+    )
     use_safety_info = use_safety_info or use_safe_greedy_distill
+    use_safety_info = use_safety_info or use_safe_gap_penalty
+    use_safety_info = use_safety_info or use_near_miss_replay
     use_safety_info = use_safety_info or adaptive_n_step_enabled
     use_hunger_priority_bias = bool(getattr(agent_cfg, "use_hunger_priority_bias", False))
     use_episode_outcome_metadata = bool(
         getattr(agent_cfg, "use_episode_outcome_stratified_replay", False)
     ) or bool(getattr(agent_cfg, "use_failure_mode_aux_head", False))
-    episode_replay_indices = [[] for _ in range(n_envs)] if use_episode_outcome_metadata else None
+    track_episode_replay_records = use_episode_outcome_metadata or use_food_survival_aux_heads
+    use_safety_margin_reward = bool(
+        getattr(agent_cfg, "use_safety_margin_reward", False)
+    )
+    safety_margin_gain = float(getattr(agent_cfg, "safety_margin_gain", 0.005))
+    safety_margin_loss = float(getattr(agent_cfg, "safety_margin_loss", -0.02))
+    prev_n_safe: torch.Tensor | None = None
+    episode_replay_records = [[] for _ in range(n_envs)] if track_episode_replay_records else None
 
     try:
         while int(agent.global_step) < int(total_env_steps):
@@ -541,7 +642,7 @@ def train_gpu_vector_env(
             teacher_valid = None
             if use_safety_info:
                 safety_info = tenv.action_safety_info()
-                actions, safety_stats, teacher_actions, teacher_valid = _act_batch(
+                actions, safety_stats, teacher_actions, teacher_valid, near_miss = _act_batch(
                     agent,
                     obs,
                     agent_cfg=agent_cfg,
@@ -549,9 +650,10 @@ def train_gpu_vector_env(
                     distance_delta=safety_info["distance_delta"],
                     hunger_ratio=safety_info["hunger_ratio"],
                     distill_enabled=use_safe_greedy_distill,
+                    near_miss_enabled=use_near_miss_replay,
                 )
             else:
-                actions, safety_stats, teacher_actions, teacher_valid = _act_batch(
+                actions, safety_stats, teacher_actions, teacher_valid, near_miss = _act_batch(
                     agent,
                     obs,
                     agent_cfg=agent_cfg,
@@ -586,6 +688,25 @@ def train_gpu_vector_env(
             ep_foods += infos["ate_food"].to(torch.int32)
 
             shaped_rewards = rewards
+
+            # Track 3: safety-margin reward — penalise the agent when its
+            # head moves into a position with fewer valid escape actions.
+            if use_safety_margin_reward:
+                head_y, head_x = tenv._find_heads()
+                n_safe = _count_safe_actions(tenv, head_y, head_x)
+                if prev_n_safe is not None:
+                    delta = (n_safe - prev_n_safe).float()
+                    reset_mask = infos.get("reset_mask")
+                    if reset_mask is not None:
+                        delta = torch.where(reset_mask.bool(), torch.zeros_like(delta), delta)
+                    safety_bonus = torch.where(
+                        delta > 0,
+                        safety_margin_gain * delta,
+                        safety_margin_loss * delta.abs(),
+                    )
+                    shaped_rewards = shaped_rewards + safety_bonus
+                prev_n_safe = n_safe
+
             if use_hunger_priority_bias:
                 priority_scales = compute_hunger_priority_scale_batch(
                     hunger_ratio=infos["hunger_ratio"],
@@ -607,6 +728,17 @@ def train_gpu_vector_env(
                 teacher_actions = torch.zeros((n_envs,), dtype=torch.int64, device=agent.device)
             if teacher_valid is None:
                 teacher_valid = torch.zeros((n_envs,), dtype=torch.bool, device=agent.device)
+            if near_miss is None:
+                near_miss = torch.zeros((n_envs,), dtype=torch.bool, device=agent.device)
+            if use_near_miss_replay and agent.logger is not None:
+                try:
+                    agent.logger.add_scalar(
+                        "replay/near_miss_insert_rate",
+                        float(near_miss.to(torch.float32).mean().item()),
+                        int(agent.global_step),
+                    )
+                except Exception:
+                    pass
             if adaptive_n_step_enabled:
                 effective_n = resolve_effective_n_step(
                     default_n_step=int(agent.n_step),
@@ -683,13 +815,18 @@ def train_gpu_vector_env(
                     priority_scales,
                     teacher_actions,
                     teacher_valid,
+                    near_miss,
                     next_safe_masks=infos["next_safe_mask"],
                     next_hunger_ratios=infos["next_hunger_ratio"],
                     next_state_meta_valid=infos["next_state_meta_valid"],
                 )
-                if episode_replay_indices is not None:
-                    for env_idx, replay_idx in enumerate(replay_indices.detach().cpu().tolist()):
-                        episode_replay_indices[env_idx].append(int(replay_idx))
+                if episode_replay_records is not None:
+                    replay_idx_list = replay_indices.detach().cpu().tolist()
+                    ate_food_list = infos["ate_food"].detach().cpu().tolist()
+                    for env_idx, replay_idx in enumerate(replay_idx_list):
+                        episode_replay_records[env_idx].append(
+                            (int(replay_idx), bool(ate_food_list[env_idx]))
+                        )
             else:
                 _record_batched_nstep(
                     batched_nstep_state,
@@ -701,19 +838,24 @@ def train_gpu_vector_env(
                     priority_scales,
                     teacher_actions,
                     teacher_valid,
+                    near_miss,
+                    infos["ate_food"],
                     infos["next_safe_mask"],
                     infos["next_hunger_ratio"],
                     infos["next_state_meta_valid"],
                     effective_n,
                 )
                 emitted = _emit_batched_nstep_replay(agent, batched_nstep_state, episode_ends)
-                if episode_replay_indices is not None and emitted is not None:
-                    replay_indices, env_ids = emitted
-                    for replay_idx, env_idx in zip(
+                if episode_replay_records is not None and emitted is not None:
+                    replay_indices, env_ids, ate_food_flags = emitted
+                    for replay_idx, env_idx, ate_flag in zip(
                         replay_indices.detach().cpu().tolist(),
                         env_ids.detach().cpu().tolist(),
+                        ate_food_flags.detach().cpu().tolist(),
                     ):
-                        episode_replay_indices[int(env_idx)].append(int(replay_idx))
+                        episode_replay_records[int(env_idx)].append(
+                            (int(replay_idx), bool(ate_flag))
+                        )
                 batched_nstep_state["counts"] = torch.where(
                     episode_ends,
                     torch.zeros_like(batched_nstep_state["counts"]),
@@ -751,7 +893,7 @@ def train_gpu_vector_env(
             if bool(episode_ends.any()):
                 replay_outcome_codes = None
                 replay_outcome_valid = None
-                if episode_replay_indices is not None:
+                if episode_replay_records is not None:
                     replay_outcome_codes, replay_outcome_valid = outcome_codes_from_reason_codes(
                         infos["reason_codes"]
                     )
@@ -773,18 +915,38 @@ def train_gpu_vector_env(
                 # training UX does not need a backend-specific code path.
                 for j, i in enumerate(done_idx):
                     agent.episode += 1
-                    if episode_replay_indices is not None:
+                    if episode_replay_records is not None:
+                        records = episode_replay_records[i]
+                        replay_indices_for_env = [item[0] for item in records]
+                        ate_food_flags = [item[1] for item in records]
                         code = int(replay_outcome_codes[i].item())
                         valid = bool(replay_outcome_valid[i].item())
-                        if episode_replay_indices[i]:
+                        if use_episode_outcome_metadata and replay_indices_for_env:
                             agent.buffer.set_episode_outcomes(
-                                episode_replay_indices[i],
+                                replay_indices_for_env,
                                 outcome_code=code,
                                 outcome_valid=valid,
                             )
-                            stamped_codes.extend([code] * len(episode_replay_indices[i]))
-                            stamped_valid.extend([valid] * len(episode_replay_indices[i]))
-                        episode_replay_indices[i].clear()
+                            stamped_codes.extend([code] * len(replay_indices_for_env))
+                            stamped_valid.extend([valid] * len(replay_indices_for_env))
+                        if use_food_survival_aux_heads and replay_indices_for_env and hasattr(
+                            agent.buffer,
+                            "set_food_survival_aux_targets",
+                        ):
+                            food_targets, survival_targets = food_survival_aux_labels(
+                                ate_food_flags,
+                                food_horizon=int(getattr(agent_cfg, "food_within_k_steps", 15)),
+                                survival_horizon=int(
+                                    getattr(agent_cfg, "survival_horizon_steps", 40)
+                                ),
+                            )
+                            agent.buffer.set_food_survival_aux_targets(
+                                replay_indices_for_env,
+                                food_within_k=food_targets,
+                                survive_horizon=survival_targets,
+                                target_valid=True,
+                            )
+                        episode_replay_records[i].clear()
 
                     end_reason = infos["reason"][i]
                     if end_reason is None:
