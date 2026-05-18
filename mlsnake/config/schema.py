@@ -150,9 +150,7 @@ class AgentConfig:
     fc_hidden_sizes: tuple[int, ...] = (32, 16)
     activation: str = "relu"
     use_coord_channels: bool = False
-    # Track 2: opt-in 5th observation channel with GPU flood-fill reachability
-    # mask from the snake head (default False keeps mainline 4-channel shape).
-    use_reachability_channel: bool = False
+    # (use_reachability_channel removed — Track 2 NO-GO, see docs/negative_results.md)
     num_quantiles: int = 51
     cvar_alpha: float = 1.0
     qrdqn_target_agg: str = "mean"
@@ -419,10 +417,7 @@ class SnakeConfig:
                 fc_hidden_sizes=_as_int_tuple(source.get("fc_hidden_sizes"), (32, 16)),
                 activation=_as_str(source.get("activation"), "relu"),
                 use_coord_channels=_as_bool(source.get("use_coord_channels"), False),
-                use_reachability_channel=_as_bool(
-                    source.get("use_reachability_channel"),
-                    False,
-                ),
+                # use_reachability_channel removed — Track 2 NO-GO
                 num_quantiles=_as_int(source.get("num_quantiles"), 51),
                 cvar_alpha=_as_float(source.get("cvar_alpha"), 1.0),
                 qrdqn_target_agg=_as_str(source.get("qrdqn_target_agg"), "mean"),

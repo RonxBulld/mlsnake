@@ -573,13 +573,6 @@ def train_gpu_vector_env(
         frame_stack=int(env_cfg.frame_stack),
         seed=int(env_cfg.env_seed),
         reward_settings=reward_settings,
-        use_reachability_channel=bool(
-            getattr(
-                getattr(agent.config, "agent", None),
-                "use_reachability_channel",
-                False,
-            ),
-        ),
     )
 
     obs, _ = tenv.reset()

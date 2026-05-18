@@ -62,7 +62,6 @@ class TensorSnakeEnv:
         frame_stack: int = 4,
         seed: int | None = None,
         reward_settings: RewardSettings | None = None,
-        use_reachability_channel: bool = False,
     ) -> None:
         """Create a batched tensor environment.
 
@@ -96,19 +95,12 @@ class TensorSnakeEnv:
         self.reward_settings = reward_settings or RewardSettings()
         self.global_steps = 0
 
-        # Track 2 Phase 2.1: optional 5th observation channel carrying a
-        # boolean flood-fill reachability mask from the snake head. Kept
-        # opt-in so the 4-channel mainline behaviour is byte-for-byte
-        # unchanged until an experiment explicitly enables it.
-        self.use_reachability_channel = bool(use_reachability_channel)
-        self._channels_per_frame = 5 if self.use_reachability_channel else 4
-
         # The tensor env still exposes Gym-like spaces for downstream reuse.
         self.action_space = Discrete(3)
         self.observation_space = Box(
             low=0,
             high=255,
-            shape=(self._channels_per_frame * self.frame_stack, self.height, self.width),
+            shape=(4 * self.frame_stack, self.height, self.width),
             dtype="uint8",
         )
 
@@ -136,7 +128,7 @@ class TensorSnakeEnv:
         self.snake_lengths = torch.ones((self.num_envs,), dtype=torch.int32, device=self.device)
         self.alive = torch.ones((self.num_envs,), dtype=torch.bool, device=self.device)
         self.frame_buffer = torch.zeros(
-            (self.num_envs, self._channels_per_frame * self.frame_stack, self.height, self.width),
+            (self.num_envs, 4 * self.frame_stack, self.height, self.width),
             dtype=torch.uint8,
             device=self.device,
         )
@@ -428,8 +420,8 @@ class TensorSnakeEnv:
         The body gradient follows the CPU reference ``state_to_grid`` encoder.
         The head itself is excluded from the body channel and represented only
         in channel 2. When ``use_reachability_channel`` is enabled a 5th
-        channel carries the flood-fill reachability mask from the head
-        (computed by ``mlsnake.env.reachability.batched_reachability``).
+        channel is appended by the caller or subclass; the default path
+        produces only the four core channels.
         """
 
         obs_mask = self._normalize_mask(mask)
@@ -438,7 +430,7 @@ class TensorSnakeEnv:
         n = int(grid.shape[0])
         if n == 0:
             return torch.empty(
-                (0, self._channels_per_frame, self.height, self.width),
+                (0, 4, self.height, self.width),
                 dtype=torch.uint8,
                 device=self.device,
             )
@@ -462,39 +454,22 @@ class TensorSnakeEnv:
         food = (grid == self.FOOD).to(torch.float32)
 
         channels = [empty, body, head, food]
-
-        if self.use_reachability_channel:
-            # Track 2: flood-fill reachability from head, treating walls and
-            # body-except-head as obstacles. Imported lazily so envs that
-            # never enable the flag do not pay for the module load.
-            from mlsnake.env.reachability import batched_reachability
-
-            head_yx = head_mask.view(n, -1).to(torch.int32).argmax(dim=1)
-            head_y_local = torch.div(head_yx, self.width, rounding_mode="floor")
-            head_x_local = torch.remainder(head_yx, self.width)
-            reach = batched_reachability(
-                grid, head_y_local.to(torch.int64), head_x_local.to(torch.int64),
-                lengths.to(torch.int64),
-            )
-            channels.append(reach.to(torch.float32))
-
+        # NOTE: the use_reachability_channel branch was removed (NO-GO,
+        # docs/negative_results.md). The constructor parameter and
+        # _channels_per_frame scaffolding stay for future channel
+        # experiments, but there is no default 5th-channel computation.
         frame = torch.stack(channels, dim=1)
         return (frame * 255.0).round().to(torch.uint8)
 
     @torch.no_grad()
     def _append_frames(self, frames: torch.Tensor) -> None:
-        """Push one freshly rendered multi-channel frame into the stack.
-
-        The slice width is ``self._channels_per_frame`` (4 in the mainline
-        path, 5 when ``use_reachability_channel`` is enabled).
-        """
+        """Push one freshly rendered 4-channel frame into the stack."""
 
         if self.frame_stack == 1:
             self.frame_buffer.copy_(frames)
             return
-        cpf = self._channels_per_frame
-        self.frame_buffer[:, :-cpf] = self.frame_buffer[:, cpf:].clone()
-        self.frame_buffer[:, -cpf:] = frames
+        self.frame_buffer[:, :-4] = self.frame_buffer[:, 4:].clone()
+        self.frame_buffer[:, -4:] = frames
 
     @classmethod
     def reason_names(cls, reason_codes: torch.Tensor) -> list[str | None]:

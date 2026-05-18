@@ -73,7 +73,6 @@ def _build_eval_env(
             frame_stack=int(config.env.frame_stack),
             seed=int(config.env.env_seed),
             reward_settings=RewardSettings.from_source(config.reward, config.env),
-            use_reachability_channel=bool(config.agent.use_reachability_channel),
         )
         return env, backend
 
