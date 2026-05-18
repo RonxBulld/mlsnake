@@ -296,15 +296,7 @@ class SnakePerDuelingDDQNAgent(_DqnLearningMixin):
         torch.save({"online": self.online.state_dict()}, path)
 
     def _epsilon(self) -> float:
-        eps = float(self._eps_schedule(int(self.global_step)))
-        # When NoisyNet is active, let its state-dependent exploration
-        # handle variance; keep the epsilon schedule only for the initial
-        # warm-up (before it reaches end_greedy), then drop to zero.
-        if bool(getattr(self, "use_noisy", False)) and eps <= float(
-            self.agent_config.end_greedy
-        ) + 0.001:
-            return 0.0
-        return eps
+        return float(self._eps_schedule(int(self.global_step)))
 
     def _maybe_reset_noise(self) -> None:
         if not bool(getattr(self, "use_noisy", False)):
