@@ -236,6 +236,8 @@ class AgentConfig:
     # Multiply safety_margin_loss by (1 + scale * body_occupancy_ratio)
     # so longer snakes are penalised more heavily for losing escape options.
     safety_margin_length_scale: float = 0.0
+    # Spatial self-attention on conv feature map for global receptive field.
+    use_spatial_attention: bool = False
     mask_hunger_bias: bool = False
     mask_hunger_ratio: float = 0.70
     mask_food_distance_bonus: float = 0.15
@@ -420,6 +422,10 @@ class SnakeConfig:
                 fc_hidden_sizes=_as_int_tuple(source.get("fc_hidden_sizes"), (32, 16)),
                 activation=_as_str(source.get("activation"), "relu"),
                 use_coord_channels=_as_bool(source.get("use_coord_channels"), False),
+                use_spatial_attention=_as_bool(
+                    source.get("use_spatial_attention"),
+                    False,
+                ),
                 # use_reachability_channel removed — Track 2 NO-GO
                 num_quantiles=_as_int(source.get("num_quantiles"), 51),
                 cvar_alpha=_as_float(source.get("cvar_alpha"), 1.0),

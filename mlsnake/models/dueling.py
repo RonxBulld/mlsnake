@@ -44,8 +44,20 @@ def _normalize_obs(obs: torch.Tensor) -> torch.Tensor:
     return obs
 
 
+def _coord_grid(height: int, width: int) -> torch.Tensor:
+    """Build a normalized XY grid for small board observations."""
+
+    y = torch.linspace(-1.0, 1.0, steps=int(height), dtype=torch.float32)
+    x = torch.linspace(-1.0, 1.0, steps=int(width), dtype=torch.float32)
+    grid_y, grid_x = torch.meshgrid(y, x, indexing="ij")
+    return torch.stack((grid_x, grid_y), dim=0).unsqueeze(0)
+
+
 class DuelingDQN(nn.Module):
     """Dueling DQN network outputting scalar Q values per action."""
+
+    # DQN uses different encode() than QRDuelingDQN — see below for the
+    # spatial-attention variant.
 
     def __init__(
         self,
@@ -58,10 +70,33 @@ class DuelingDQN(nn.Module):
         activation: str = "relu",
         use_noisy: bool = False,
         noisy_std_init: float = 0.5,
+        use_coord_channels: bool = False,
+        use_spatial_attention: bool = False,
     ) -> None:
         super().__init__()
         hidden = list(fc_hidden)
-        self.conv, conv_out_dim = _build_conv_encoder(in_shape, kernels, strides, filters)
+        self.use_coord_channels = bool(use_coord_channels)
+        self.use_spatial_attention = bool(use_spatial_attention)
+        conv_in_shape = (
+            int(in_shape[0]) + (2 if self.use_coord_channels else 0),
+            int(in_shape[1]),
+            int(in_shape[2]),
+        )
+        self.register_buffer(
+            "_coord_channels",
+            _coord_grid(int(in_shape[1]), int(in_shape[2])),
+            persistent=False,
+        )
+        self.conv, conv_out_dim = _build_conv_encoder(conv_in_shape, kernels, strides, filters)
+        # Optional 1-layer multi-head self-attention after the conv encoder.
+        # Treats each spatial position as a token; adds ~16K params for
+        # global receptive field on a 10×10 board (vs conv's ~7×7 local RF).
+        if self.use_spatial_attention:
+            attn_dim = int(conv_out_dim)
+            self.attn_norm = nn.LayerNorm(attn_dim)
+            self.attn = nn.MultiheadAttention(
+                embed_dim=attn_dim, num_heads=4, batch_first=True,
+            )
         self.fc_trunk = make_mlp(
             [conv_out_dim] + hidden,
             activation,
@@ -89,7 +124,16 @@ class DuelingDQN(nn.Module):
         """Encode observations into the shared post-trunk latent."""
 
         x = _normalize_obs(obs)
+        if self.use_coord_channels:
+            coord = self._coord_channels.expand(int(x.shape[0]), -1, -1, -1)
+            x = torch.cat((x, coord), dim=1)
         x = self.conv(x)
+        if self.use_spatial_attention:
+            b, c, h, w = x.shape
+            tokens = x.view(b, c, h * w).transpose(1, 2)
+            tokens = self.attn_norm(tokens)
+            tokens, _ = self.attn(tokens, tokens, tokens)
+            x = tokens.transpose(1, 2).view(b, c, h, w)
         x = x.view(x.size(0), -1)
         return self.fc_trunk(x)
 
@@ -126,12 +170,33 @@ class DuelingQRDQN(nn.Module):
         activation: str = "relu",
         use_noisy: bool = False,
         noisy_std_init: float = 0.5,
+        use_coord_channels: bool = False,
+        use_spatial_attention: bool = False,
     ) -> None:
         super().__init__()
         self.num_quantiles = int(num_quantiles)
         self.n_actions = int(n_actions)
+        self.use_spatial_attention = bool(use_spatial_attention)
         hidden = list(fc_hidden)
-        self.conv, conv_out_dim = _build_conv_encoder(in_shape, kernels, strides, filters)
+        self.use_coord_channels = bool(use_coord_channels)
+        conv_in_shape = (
+            int(in_shape[0]) + (2 if self.use_coord_channels else 0),
+            int(in_shape[1]),
+            int(in_shape[2]),
+        )
+        self.register_buffer(
+            "_coord_channels",
+            _coord_grid(int(in_shape[1]), int(in_shape[2])),
+            persistent=False,
+        )
+        self.conv, conv_out_dim = _build_conv_encoder(conv_in_shape, kernels, strides, filters)
+        # Spatial self-attention (shared with DuelingDQN pattern).
+        if self.use_spatial_attention:
+            attn_dim = int(conv_out_dim)
+            self.attn_norm = nn.LayerNorm(attn_dim)
+            self.attn = nn.MultiheadAttention(
+                embed_dim=attn_dim, num_heads=4, batch_first=True,
+            )
         self.fc_trunk = make_mlp(
             [conv_out_dim] + hidden,
             activation,
@@ -159,7 +224,16 @@ class DuelingQRDQN(nn.Module):
         """Encode observations into the shared post-trunk latent."""
 
         x = _normalize_obs(obs)
+        if self.use_coord_channels:
+            coord = self._coord_channels.expand(int(x.shape[0]), -1, -1, -1)
+            x = torch.cat((x, coord), dim=1)
         x = self.conv(x)
+        if self.use_spatial_attention:
+            b, c, h, w = x.shape
+            tokens = x.view(b, c, h * w).transpose(1, 2)
+            tokens = self.attn_norm(tokens)
+            tokens, _ = self.attn(tokens, tokens, tokens)
+            x = tokens.transpose(1, 2).view(b, c, h, w)
         x = x.view(x.size(0), -1)
         return self.fc_trunk(x)
 

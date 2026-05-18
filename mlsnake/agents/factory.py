@@ -100,6 +100,10 @@ def build_eval_model(
             activation=agent_cfg.activation,
             use_noisy=bool(agent_cfg.use_noisy),
             noisy_std_init=float(agent_cfg.noisy_std_init),
+            use_coord_channels=bool(agent_cfg.use_coord_channels),
+            use_spatial_attention=bool(
+                getattr(agent_cfg, "use_spatial_attention", False)
+            ),
         ).to(device)
         return model
 
@@ -113,6 +117,10 @@ def build_eval_model(
         activation=agent_cfg.activation,
         use_noisy=bool(agent_cfg.use_noisy),
         noisy_std_init=float(agent_cfg.noisy_std_init),
+        use_coord_channels=bool(agent_cfg.use_coord_channels),
+        use_spatial_attention=bool(
+            getattr(agent_cfg, "use_spatial_attention", False)
+        ),
     ).to(device)
     return model
 
