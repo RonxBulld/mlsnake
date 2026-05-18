@@ -56,3 +56,15 @@ Track 3（收口与发布）是下一个合理的里程碑。Mainline 当前已�
 原始 eval_summary.json 路径：
 - stage16_c0: `logs/experiments/stage16_c0_m5_control_seed{1,2,3}_500k/Stage16_C0_M5_Control_Seed{1,2,3}_20260516-*/eval_summary.json`
 - stage17_m0: `logs/experiments/stage17_m0_c0_reach_seed{1,2,3}_500k_500k/Stage17_M0_C0_Reach_Seed{1,2,3}_20260516-*/eval_summary.json`
+
+
+---
+
+## Track 4: Spatial Self-Attention on Conv Encoder
+
+- **日期**: 2026-05-18
+- **假设**: conv 3×3 有效感受野仅 7×7，添加 1 层 4-head MultiheadAttention 提供全局空间推理，降低 hit_self 率。
+- **实验**: 3 seeds × 500K (stage16_c0 baseline vs stage22 +attention)，同代码库。
+- **结果**: 中位数 foods avg 20.8 vs baseline 27.3 (-24%)。SPS 从 2.5K 降至 1.4K (-40%)。
+- **结论**: NO-GO at 500K。attention 增加了 16K 参数量但在 500K 内未收敛。可能需更长训练验证，但 40% SPS 代价使 wall-clock 回报不佳。
+- **最佳已知结果**（无 attention）: stage21 5M: avg=43.6 foods, max=63, +20% vs 2M。
