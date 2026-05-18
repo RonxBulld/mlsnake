@@ -619,6 +619,10 @@ def train_gpu_vector_env(
     )
     safety_margin_gain = float(getattr(agent_cfg, "safety_margin_gain", 0.005))
     safety_margin_loss = float(getattr(agent_cfg, "safety_margin_loss", -0.02))
+    safety_margin_length_scale = float(
+        getattr(agent_cfg, "safety_margin_length_scale", 0.0)
+    )
+    total_board_cells = int(tenv.width) * int(tenv.height)
     prev_n_safe: torch.Tensor | None = None
     episode_replay_records = [[] for _ in range(n_envs)] if track_episode_replay_records else None
 
@@ -692,10 +696,16 @@ def train_gpu_vector_env(
                     reset_mask = infos.get("reset_mask")
                     if reset_mask is not None:
                         delta = torch.where(reset_mask.bool(), torch.zeros_like(delta), delta)
+                    loss_factor = torch.ones_like(delta)
+                    if safety_margin_length_scale > 0:
+                        body_occ_ratio = (
+                            tenv.snake_lengths.to(torch.float32) / total_board_cells
+                        )
+                        loss_factor = 1.0 + safety_margin_length_scale * body_occ_ratio
                     safety_bonus = torch.where(
                         delta > 0,
                         safety_margin_gain * delta,
-                        safety_margin_loss * delta.abs(),
+                        safety_margin_loss * delta.abs() * loss_factor,
                     )
                     shaped_rewards = shaped_rewards + safety_bonus
                 prev_n_safe = n_safe

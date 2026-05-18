@@ -233,6 +233,9 @@ class AgentConfig:
     use_safety_margin_reward: bool = False
     safety_margin_gain: float = 0.005
     safety_margin_loss: float = -0.02
+    # Multiply safety_margin_loss by (1 + scale * body_occupancy_ratio)
+    # so longer snakes are penalised more heavily for losing escape options.
+    safety_margin_length_scale: float = 0.0
     mask_hunger_bias: bool = False
     mask_hunger_ratio: float = 0.70
     mask_food_distance_bonus: float = 0.15
@@ -656,6 +659,10 @@ class SnakeConfig:
                 safety_margin_loss=_as_float(
                     source.get("safety_margin_loss"),
                     -0.02,
+                ),
+                safety_margin_length_scale=_as_float(
+                    source.get("safety_margin_length_scale"),
+                    0.0,
                 ),
                 mask_hunger_bias=_as_bool(source.get("mask_hunger_bias"), False),
                 mask_hunger_ratio=_as_float(source.get("mask_hunger_ratio"), 0.70),
