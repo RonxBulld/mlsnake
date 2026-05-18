@@ -96,9 +96,9 @@ use_hunger_priority_bias: False        # 是否按饥饿程度提升回放优先
 hunger_priority_start_ratio: 0.55      # hunger_ratio 超过该阈值后才开始放大 replay priority
 hunger_priority_max_scale: 1.25        # 非饿死样本的最大 priority 放大量
 starvation_priority_scale: 1.10        # 饿死终止样本额外乘上的 priority 放大量
-use_safe_greedy_distill: False         # 是否用 safe-greedy 教师信号做辅助蒸馏，但不改变训练时实际执行动作
-safe_greedy_distill_loss_weight: 0.05  # 蒸馏辅助损失权重
-safe_greedy_distill_start_step: 5000   # 训练达到该步数后才启用蒸馏损失
+use_safe_greedy_distill: True         # 是否用 safe-greedy 教师信号做辅助蒸馏
+safe_greedy_distill_loss_weight: 0.015
+safe_greedy_distill_start_step: 50000
 use_safety_aware_epsilon: False        # 安全感知 epsilon：仅在 greedy 经常选到一步致死动作时临时加大探索
 safety_epsilon_trigger_rate: 0.08      # greedy_unsafe_rate 的 EMA 超过该阈值后才开始加大 epsilon
 safety_epsilon_boost: 0.10             # 超阈值时最多额外增加的 epsilon 幅度（按 EMA 线性缩放）
