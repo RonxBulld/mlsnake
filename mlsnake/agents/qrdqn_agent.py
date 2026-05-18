@@ -71,6 +71,10 @@ class SnakePerQRDQNAgent(SnakePerDuelingDDQNAgent):
             activation=agent_cfg.activation,
             use_noisy=use_noisy,
             noisy_std_init=noisy_std_init,
+            use_coord_channels=bool(agent_cfg.use_coord_channels),
+            use_spatial_attention=bool(
+                getattr(agent_cfg, "use_spatial_attention", False)
+            ),
         ).to(self.device)
         self.target = DuelingQRDQN(
             in_shape=(c, h, w),
@@ -83,6 +87,10 @@ class SnakePerQRDQNAgent(SnakePerDuelingDDQNAgent):
             activation=agent_cfg.activation,
             use_noisy=use_noisy,
             noisy_std_init=noisy_std_init,
+            use_coord_channels=bool(agent_cfg.use_coord_channels),
+            use_spatial_attention=bool(
+                getattr(agent_cfg, "use_spatial_attention", False)
+            ),
         ).to(self.device)
         self.target.load_state_dict(self.online.state_dict())
         self.target.eval()
@@ -129,10 +137,19 @@ class SnakePerQRDQNAgent(SnakePerDuelingDDQNAgent):
         self.lower_tail_quantile_weight = float(max(1.0, agent_cfg.lower_tail_quantile_weight))
         self.use_failure_mode_aux_head = bool(agent_cfg.use_failure_mode_aux_head)
         self.failure_mode_head = None
+        self.use_food_survival_aux_heads = bool(agent_cfg.use_food_survival_aux_heads)
+        self.food_within_k_head = None
+        self.survival_horizon_head = None
         self._optim_params = list(self.online.parameters())
         if self.use_failure_mode_aux_head:
             self.failure_mode_head = torch.nn.Linear(int(self.online.latent_dim), 3).to(self.device)
             self._optim_params = self._optim_params + list(self.failure_mode_head.parameters())
+        if self.use_food_survival_aux_heads:
+            latent_dim = int(self.online.latent_dim)
+            self.food_within_k_head = torch.nn.Linear(latent_dim, 1).to(self.device)
+            self.survival_horizon_head = torch.nn.Linear(latent_dim, 1).to(self.device)
+            self._optim_params = self._optim_params + list(self.food_within_k_head.parameters())
+            self._optim_params = self._optim_params + list(self.survival_horizon_head.parameters())
 
         base_lr = float(agent_cfg.learning_rate)
         self.optimizer = torch.optim.Adam(self._optim_params, lr=base_lr, eps=1e-5)
@@ -237,6 +254,9 @@ class SnakePerQRDQNAgent(SnakePerDuelingDDQNAgent):
         next_safe_masks = batch["next_safe_masks"]
         next_hunger_ratios = batch["next_hunger_ratios"]
         next_state_meta_valid = batch["next_state_meta_valid"]
+        food_within_k_labels = batch["food_within_k_labels"]
+        survival_horizon_labels = batch["survival_horizon_labels"]
+        aux_target_valid = batch["aux_target_valid"]
         weights = batch["weights"]
         indices = batch["indices"]
         replay_stats = getattr(self.buffer, "last_sample_stats", {})
@@ -317,7 +337,20 @@ class SnakePerQRDQNAgent(SnakePerDuelingDDQNAgent):
                 episode_outcome_codes=episode_outcome_codes,
                 episode_outcome_valid=episode_outcome_valid,
             )
-            total_loss = td_loss + distill_scaled + gap_scaled + failure_scaled
+            if self.food_within_k_head is not None and self.survival_horizon_head is not None:
+                food_logits = self.food_within_k_head(latent)
+                survival_logits = self.survival_horizon_head(latent)
+            else:
+                food_logits = latent.new_zeros((int(latent.shape[0]), 1))
+                survival_logits = latent.new_zeros((int(latent.shape[0]), 1))
+            food_survival_scaled, food_survival_raw, food_survival_valid_rate, _food_survival_active = self._food_survival_aux_terms(
+                food_logits=food_logits,
+                survival_logits=survival_logits,
+                food_within_k_labels=food_within_k_labels,
+                survival_horizon_labels=survival_horizon_labels,
+                aux_target_valid=aux_target_valid,
+            )
+            total_loss = td_loss + distill_scaled + gap_scaled + failure_scaled + food_survival_scaled
             return (
                 total_loss,
                 td_loss,
@@ -328,6 +361,8 @@ class SnakePerQRDQNAgent(SnakePerDuelingDDQNAgent):
                 gap_active_samples,
                 failure_raw,
                 failure_valid_rate,
+                food_survival_raw,
+                food_survival_valid_rate,
                 td_expectation,
                 current_q,
                 target_q,
@@ -345,6 +380,8 @@ class SnakePerQRDQNAgent(SnakePerDuelingDDQNAgent):
                     gap_active_samples,
                     failure_raw,
                     failure_valid_rate,
+                    food_survival_raw,
+                    food_survival_valid_rate,
                     td,
                     current_q,
                     target_q,
@@ -360,6 +397,8 @@ class SnakePerQRDQNAgent(SnakePerDuelingDDQNAgent):
                 gap_active_samples,
                 failure_raw,
                 failure_valid_rate,
+                food_survival_raw,
+                food_survival_valid_rate,
                 td,
                 current_q,
                 target_q,
@@ -387,9 +426,16 @@ class SnakePerQRDQNAgent(SnakePerDuelingDDQNAgent):
             safe_gap_active_samples=gap_active_samples,
             failure_mode_loss=failure_raw,
             failure_mode_valid_rate=failure_valid_rate,
+            food_survival_aux_loss=food_survival_raw,
+            food_survival_aux_valid_rate=food_survival_valid_rate,
             replay_stratified_sample_fraction=(
                 float(replay_stats.get("stratified_sample_fraction"))
                 if isinstance(replay_stats, dict) and "stratified_sample_fraction" in replay_stats
+                else None
+            ),
+            replay_near_miss_sample_fraction=(
+                float(replay_stats.get("near_miss_sample_fraction"))
+                if isinstance(replay_stats, dict) and "near_miss_sample_fraction" in replay_stats
                 else None
             ),
         )

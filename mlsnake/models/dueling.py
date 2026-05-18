@@ -92,7 +92,7 @@ class DuelingDQN(nn.Module):
         # Treats each spatial position as a token; adds ~16K params for
         # global receptive field on a 10×10 board (vs conv's ~7×7 local RF).
         if self.use_spatial_attention:
-            attn_dim = int(conv_out_dim)
+            attn_dim = int(list(filters)[-1])  # conv output channels, not flattened
             self.attn_norm = nn.LayerNorm(attn_dim)
             self.attn = nn.MultiheadAttention(
                 embed_dim=attn_dim, num_heads=4, batch_first=True,
@@ -133,7 +133,7 @@ class DuelingDQN(nn.Module):
             tokens = x.view(b, c, h * w).transpose(1, 2)
             tokens = self.attn_norm(tokens)
             tokens, _ = self.attn(tokens, tokens, tokens)
-            x = tokens.transpose(1, 2).view(b, c, h, w)
+            x = tokens.transpose(1, 2).contiguous().view(b, c, h, w)
         x = x.view(x.size(0), -1)
         return self.fc_trunk(x)
 
@@ -192,7 +192,7 @@ class DuelingQRDQN(nn.Module):
         self.conv, conv_out_dim = _build_conv_encoder(conv_in_shape, kernels, strides, filters)
         # Spatial self-attention (shared with DuelingDQN pattern).
         if self.use_spatial_attention:
-            attn_dim = int(conv_out_dim)
+            attn_dim = int(list(filters)[-1])  # conv output channels, not flattened
             self.attn_norm = nn.LayerNorm(attn_dim)
             self.attn = nn.MultiheadAttention(
                 embed_dim=attn_dim, num_heads=4, batch_first=True,
@@ -233,7 +233,7 @@ class DuelingQRDQN(nn.Module):
             tokens = x.view(b, c, h * w).transpose(1, 2)
             tokens = self.attn_norm(tokens)
             tokens, _ = self.attn(tokens, tokens, tokens)
-            x = tokens.transpose(1, 2).view(b, c, h, w)
+            x = tokens.transpose(1, 2).contiguous().view(b, c, h, w)
         x = x.view(x.size(0), -1)
         return self.fc_trunk(x)
 

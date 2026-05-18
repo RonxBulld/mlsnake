@@ -99,6 +99,10 @@ class SnakePerDuelingDDQNAgent(_DqnLearningMixin):
             activation=self.agent_config.activation,
             use_noisy=use_noisy,
             noisy_std_init=noisy_std_init,
+            use_coord_channels=bool(self.agent_config.use_coord_channels),
+            use_spatial_attention=bool(
+                getattr(self.agent_config, "use_spatial_attention", False)
+            ),
         ).to(self.device)
         self.target = DuelingDQN(
             in_shape=(c, h, w),
@@ -110,6 +114,10 @@ class SnakePerDuelingDDQNAgent(_DqnLearningMixin):
             activation=self.agent_config.activation,
             use_noisy=use_noisy,
             noisy_std_init=noisy_std_init,
+            use_coord_channels=bool(self.agent_config.use_coord_channels),
+            use_spatial_attention=bool(
+                getattr(self.agent_config, "use_spatial_attention", False)
+            ),
         ).to(self.device)
         self.target.load_state_dict(self.online.state_dict())
         self.target.eval()
@@ -190,6 +198,10 @@ class SnakePerDuelingDDQNAgent(_DqnLearningMixin):
                 ),
                 episode_outcome_min_bucket_size=int(
                     self.agent_config.episode_outcome_min_bucket_size
+                ),
+                use_near_miss_replay=bool(self.agent_config.use_near_miss_replay),
+                near_miss_replay_fraction=float(
+                    self.agent_config.near_miss_replay_fraction
                 ),
             )
         else:
