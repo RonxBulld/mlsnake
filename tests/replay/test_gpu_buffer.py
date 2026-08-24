@@ -150,12 +150,18 @@ def test_sample_dict_keys(device: torch.device) -> None:
         "next_safe_masks",
         "next_hunger_ratios",
         "next_state_meta_valid",
+        "food_within_k_labels",
+        "survival_horizon_labels",
+        "aux_target_valid",
         "weights",
         "indices",
     }
     assert batch["next_safe_masks"].shape == (2, 3)
     assert batch["next_hunger_ratios"].shape == (2,)
     assert batch["next_state_meta_valid"].shape == (2,)
+    assert batch["food_within_k_labels"].shape == (2,)
+    assert batch["survival_horizon_labels"].shape == (2,)
+    assert batch["aux_target_valid"].shape == (2,)
 
 
 @pytest.mark.parametrize("device", _devices())

@@ -24,6 +24,7 @@ class _DummyBuffer:
     def __init__(self) -> None:
         self.batches = []
         self.outcome_labels = []
+        self.food_survival_labels = []
 
     def add_batch(
         self,
@@ -36,6 +37,7 @@ class _DummyBuffer:
         priority_scales=None,
         teacher_actions=None,
         teacher_valid=None,
+        near_miss=None,
         episode_outcome_codes=None,
         episode_outcome_valid=None,
         next_safe_masks=None,
@@ -54,6 +56,7 @@ class _DummyBuffer:
                 "priority_scales": None if priority_scales is None else priority_scales.clone(),
                 "teacher_actions": None if teacher_actions is None else teacher_actions.clone(),
                 "teacher_valid": None if teacher_valid is None else teacher_valid.clone(),
+                "near_miss": None if near_miss is None else near_miss.clone(),
                 "episode_outcome_codes": (
                     None if episode_outcome_codes is None else episode_outcome_codes.clone()
                 ),
@@ -81,6 +84,23 @@ class _DummyBuffer:
                 "indices": list(indices),
                 "outcome_code": int(outcome_code),
                 "outcome_valid": bool(outcome_valid),
+            }
+        )
+
+    def set_food_survival_aux_targets(
+        self,
+        indices,
+        *,
+        food_within_k,
+        survive_horizon,
+        target_valid: bool = True,
+    ) -> None:
+        self.food_survival_labels.append(
+            {
+                "indices": list(indices),
+                "food_within_k": list(food_within_k),
+                "survive_horizon": list(survive_horizon),
+                "target_valid": bool(target_valid),
             }
         )
 
@@ -129,9 +149,18 @@ class _DummyAgent:
             use_safe_greedy_distill=False,
             safe_greedy_distill_loss_weight=0.05,
             safe_greedy_distill_start_step=0,
+            use_near_miss_replay=False,
+            near_miss_replay_fraction=0.20,
+            near_miss_gap_threshold=0.15,
+            near_miss_hunger_threshold=0.65,
             use_failure_mode_aux_head=False,
             failure_mode_aux_loss_weight=0.05,
             failure_mode_aux_start_step=10000,
+            use_food_survival_aux_heads=False,
+            food_survival_aux_loss_weight=0.02,
+            food_survival_aux_start_step=10000,
+            food_within_k_steps=2,
+            survival_horizon_steps=2,
             use_safety_aware_epsilon=False,
             use_state_conditional_cvar=False,
             state_cvar_alpha_open=0.85,
@@ -380,6 +409,43 @@ def test_train_gpu_vector_env_stores_teacher_metadata_when_distill_enabled() -> 
     stored = agent.buffer.batches[0]
     assert stored["teacher_actions"] is not None
     assert stored["teacher_valid"] is not None
+
+
+def test_train_gpu_vector_env_stores_near_miss_metadata_when_enabled() -> None:
+    agent = _DummyAgent()
+    agent.agent_config.use_near_miss_replay = True
+
+    train_gpu_vector_env(
+        agent,
+        env=None,
+        total_env_steps=12,
+        num_envs=4,
+        progress_callback=None,
+        progress_interval=100,
+    )
+
+    assert agent.buffer.batches
+    stored = agent.buffer.batches[0]
+    assert stored["near_miss"] is not None
+    logged_tags = {tag for tag, _value, _step in agent.logger.calls}
+    assert "replay/near_miss_insert_rate" in logged_tags
+
+
+def test_train_gpu_vector_env_stamps_food_survival_aux_targets_when_enabled() -> None:
+    agent = _DummyAgent()
+    agent.agent_config.use_food_survival_aux_heads = True
+    agent.agent_config.food_survival_aux_start_step = 0
+
+    train_gpu_vector_env(
+        agent,
+        env=None,
+        total_env_steps=12,
+        num_envs=4,
+        progress_callback=None,
+        progress_interval=100,
+    )
+
+    assert agent.buffer.food_survival_labels
 
 
 def test_train_gpu_vector_env_logs_state_cvar_metrics_when_enabled() -> None:

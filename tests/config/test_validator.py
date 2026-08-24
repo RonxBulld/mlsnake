@@ -238,6 +238,26 @@ def test_episode_outcome_replay_requires_nstep_one() -> None:
 @pytest.mark.parametrize(
     ("overrides", "expected_fragment"),
     [
+        ({"near_miss_replay_fraction": 1.1}, "near_miss_replay_fraction"),
+        ({"near_miss_gap_threshold": -0.1}, "near_miss_gap_threshold"),
+        ({"near_miss_hunger_threshold": 1.1}, "near_miss_hunger_threshold"),
+        ({"food_survival_aux_loss_weight": -0.1}, "food_survival_aux_loss_weight"),
+        ({"food_survival_aux_start_step": -1}, "food_survival_aux_start_step"),
+        ({"food_within_k_steps": 0}, "food_within_k_steps"),
+        ({"survival_horizon_steps": 0}, "survival_horizon_steps"),
+    ],
+)
+def test_invalid_stage14_aux_and_near_miss_settings(
+    overrides: dict[str, float | int],
+    expected_fragment: str,
+) -> None:
+    errors = validate_config(overrides)
+    assert any(expected_fragment in err for err in errors)
+
+
+@pytest.mark.parametrize(
+    ("overrides", "expected_fragment"),
+    [
         ({"mask_apply_prob_start": -0.1}, "mask_apply_prob_start"),
         ({"mask_apply_prob_end": 1.1}, "mask_apply_prob_end"),
         (

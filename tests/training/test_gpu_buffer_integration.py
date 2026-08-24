@@ -264,6 +264,48 @@ def test_qrdqn_failure_mode_aux_logs_and_uses_outcome_labels() -> None:
     assert "aux/failure_mode_valid_rate" in logged_tags
 
 
+def test_qrdqn_food_survival_aux_logs_when_labels_exist() -> None:
+    config = parse_config(
+        {
+            **_agent_config(algo="qrdqn", backend="gpu"),
+            "use_food_survival_aux_heads": True,
+            "food_survival_aux_loss_weight": 0.02,
+            "food_survival_aux_start_step": 0,
+        }
+    )
+    logger = _DummyLogger()
+    agent = build_agent(
+        config,
+        obs_shape=(16, 6, 6),
+        n_actions=3,
+        logger=logger,
+    )
+
+    batch_size = 96
+    obs = torch.randint(0, 255, (batch_size, 16, 6, 6), dtype=torch.uint8, device=agent.device)
+    next_obs = torch.randint(0, 255, (batch_size, 16, 6, 6), dtype=torch.uint8, device=agent.device)
+    actions = torch.randint(0, 3, (batch_size,), dtype=torch.int64, device=agent.device)
+    rewards = torch.randn((batch_size,), dtype=torch.float32, device=agent.device)
+    dones = torch.zeros((batch_size,), dtype=torch.bool, device=agent.device)
+    discounts = torch.full((batch_size,), 0.99, dtype=torch.float32, device=agent.device)
+    indices = agent.buffer.add_batch(obs, actions, rewards, next_obs, dones, discounts)
+    food_within_k = torch.arange(batch_size, device=agent.device) % 2 == 0
+    survive_horizon = torch.arange(batch_size, device=agent.device) % 3 != 0
+    agent.buffer.set_food_survival_aux_targets(
+        indices,
+        food_within_k=food_within_k,
+        survive_horizon=survive_horizon,
+        target_valid=True,
+    )
+
+    agent.global_step = 128
+    agent._learn_step()
+
+    logged_tags = {tag for tag, _value, _step in logger.calls}
+    assert "aux/food_survival_loss" in logged_tags
+    assert "aux/food_survival_valid_rate" in logged_tags
+
+
 def test_gpu_learn_step_logs_stratified_sample_fraction_when_enabled() -> None:
     config = parse_config(
         {
@@ -299,3 +341,66 @@ def test_gpu_learn_step_logs_stratified_sample_fraction_when_enabled() -> None:
 
     logged_tags = {tag for tag, _value, _step in logger.calls}
     assert "replay/stratified_sample_fraction" in logged_tags
+
+
+def test_gpu_learn_step_logs_near_miss_sample_fraction_when_enabled() -> None:
+    config = parse_config(
+        {
+            **_agent_config(algo="qrdqn", backend="gpu"),
+            "use_near_miss_replay": True,
+            "near_miss_replay_fraction": 0.25,
+        }
+    )
+    logger = _DummyLogger()
+    agent = build_agent(
+        config,
+        obs_shape=(16, 6, 6),
+        n_actions=3,
+        logger=logger,
+    )
+
+    batch_size = 128
+    obs = torch.randint(0, 255, (batch_size, 16, 6, 6), dtype=torch.uint8, device=agent.device)
+    next_obs = torch.randint(0, 255, (batch_size, 16, 6, 6), dtype=torch.uint8, device=agent.device)
+    actions = torch.randint(0, 3, (batch_size,), dtype=torch.int64, device=agent.device)
+    rewards = torch.randn((batch_size,), dtype=torch.float32, device=agent.device)
+    dones = torch.zeros((batch_size,), dtype=torch.bool, device=agent.device)
+    discounts = torch.full((batch_size,), 0.99, dtype=torch.float32, device=agent.device)
+    near_miss = torch.zeros((batch_size,), dtype=torch.bool, device=agent.device)
+    near_miss[:48] = True
+    agent.buffer.add_batch(
+        obs,
+        actions,
+        rewards,
+        next_obs,
+        dones,
+        discounts,
+        None,
+        None,
+        None,
+        near_miss,
+    )
+
+    agent.global_step = 128
+    agent._learn_step()
+
+    logged_tags = {tag for tag, _value, _step in logger.calls}
+    assert "replay/near_miss_sample_fraction" in logged_tags
+
+
+def test_coord_channel_flag_reaches_qrdqn_backbone() -> None:
+    config = parse_config(
+        {
+            **_agent_config(algo="qrdqn", backend="gpu"),
+            "use_coord_channels": True,
+        }
+    )
+
+    agent = build_agent(
+        config,
+        obs_shape=(16, 6, 6),
+        n_actions=3,
+        logger=None,
+    )
+
+    assert bool(agent.online.use_coord_channels)

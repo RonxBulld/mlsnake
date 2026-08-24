@@ -6,6 +6,7 @@ import torch
 from mlsnake.training.action_mask import (
     mask_application_probability,
     masked_epsilon_greedy_actions,
+    near_miss_replay_mask,
     safe_greedy_teacher_targets,
     summarize_action_safety,
     update_safety_aware_epsilon,
@@ -237,3 +238,16 @@ def test_safe_greedy_teacher_targets_returns_no_teacher_when_no_safe_action() ->
     assert teacher_actions.tolist() == [1]
     assert teacher_valid.tolist() == [False]
     assert stats["no_safe_action_rate"] == 1.0
+
+
+def test_near_miss_replay_mask_marks_small_gap_high_hunger_teacher_valid_rows() -> None:
+    mask = near_miss_replay_mask(
+        q_values=torch.tensor([[0.90, 0.86, 0.20], [0.90, 0.30, 0.10]], dtype=torch.float32),
+        teacher_actions=torch.tensor([1, 1], dtype=torch.int64),
+        teacher_valid=torch.tensor([True, True], dtype=torch.bool),
+        hunger_ratio=torch.tensor([0.80, 0.40], dtype=torch.float32),
+        gap_threshold=0.05,
+        hunger_threshold=0.65,
+    )
+
+    assert mask.tolist() == [True, False]

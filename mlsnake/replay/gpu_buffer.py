@@ -40,6 +40,8 @@ class GPUReplayBuffer:
         episode_outcome_hit_self_share: float = 0.35,
         episode_outcome_starvation_share: float = 0.30,
         episode_outcome_min_bucket_size: int = 256,
+        use_near_miss_replay: bool = False,
+        near_miss_replay_fraction: float = 0.20,
     ) -> None:
         if int(capacity) <= 0:
             raise ValueError(f"capacity must be positive, got {capacity}")
@@ -69,11 +71,15 @@ class GPUReplayBuffer:
         self.priority_scales = torch.ones((self.capacity,), dtype=torch.float32, device=self.device)
         self.teacher_actions = torch.zeros((self.capacity,), dtype=torch.int64, device=self.device)
         self.teacher_valid = torch.zeros((self.capacity,), dtype=torch.bool, device=self.device)
+        self.near_miss = torch.zeros((self.capacity,), dtype=torch.bool, device=self.device)
         self.episode_outcome_codes = torch.zeros((self.capacity,), dtype=torch.int64, device=self.device)
         self.episode_outcome_valid = torch.zeros((self.capacity,), dtype=torch.bool, device=self.device)
         self.next_safe_masks = torch.zeros((self.capacity, 3), dtype=torch.bool, device=self.device)
         self.next_hunger_ratios = torch.zeros((self.capacity,), dtype=torch.float32, device=self.device)
         self.next_state_meta_valid = torch.zeros((self.capacity,), dtype=torch.bool, device=self.device)
+        self.food_within_k_labels = torch.zeros((self.capacity,), dtype=torch.bool, device=self.device)
+        self.survival_horizon_labels = torch.zeros((self.capacity,), dtype=torch.bool, device=self.device)
+        self.aux_target_valid = torch.zeros((self.capacity,), dtype=torch.bool, device=self.device)
 
         # --- PER state ---
         # per_alpha == 0 → uniform sampling (no PER overhead)
@@ -99,6 +105,10 @@ class GPUReplayBuffer:
             episode_outcome_hit_wall_share,
             episode_outcome_hit_self_share,
             episode_outcome_starvation_share,
+        )
+        self._use_near_miss_replay = bool(use_near_miss_replay)
+        self._near_miss_replay_fraction = float(
+            min(max(near_miss_replay_fraction, 0.0), 1.0)
         )
         self.last_sample_stats = {"stratified_sample_fraction": 0.0}
 
@@ -225,6 +235,7 @@ class GPUReplayBuffer:
         priority_scales: torch.Tensor | None = None,
         teacher_actions: torch.Tensor | None = None,
         teacher_valid: torch.Tensor | None = None,
+        near_miss: torch.Tensor | None = None,
         episode_outcome_codes: torch.Tensor | None = None,
         episode_outcome_valid: torch.Tensor | None = None,
         next_safe_masks: torch.Tensor | None = None,
@@ -253,6 +264,11 @@ class GPUReplayBuffer:
             torch.zeros((int(obs_t.shape[0]),), dtype=torch.bool, device=self.device)
             if teacher_valid is None
             else self._normalize_batch(teacher_valid, dtype=torch.bool).reshape(-1)
+        )
+        near_miss_t = (
+            torch.zeros((int(obs_t.shape[0]),), dtype=torch.bool, device=self.device)
+            if near_miss is None
+            else self._normalize_batch(near_miss, dtype=torch.bool).reshape(-1)
         )
         episode_outcome_codes_t = (
             torch.zeros((int(obs_t.shape[0]),), dtype=torch.int64, device=self.device)
@@ -299,6 +315,7 @@ class GPUReplayBuffer:
             "priority_scales": priority_scales_t,
             "teacher_actions": teacher_actions_t,
             "teacher_valid": teacher_valid_t,
+            "near_miss": near_miss_t,
             "episode_outcome_codes": episode_outcome_codes_t,
             "episode_outcome_valid": episode_outcome_valid_t,
             "next_hunger_ratios": next_hunger_ratios_t,
@@ -327,6 +344,7 @@ class GPUReplayBuffer:
             priority_scales_t = priority_scales_t[-self.capacity :]
             teacher_actions_t = teacher_actions_t[-self.capacity :]
             teacher_valid_t = teacher_valid_t[-self.capacity :]
+            near_miss_t = near_miss_t[-self.capacity :]
             episode_outcome_codes_t = episode_outcome_codes_t[-self.capacity :]
             episode_outcome_valid_t = episode_outcome_valid_t[-self.capacity :]
             next_safe_masks_t = next_safe_masks_t[-self.capacity :]
@@ -344,11 +362,13 @@ class GPUReplayBuffer:
             )
             self.teacher_actions[: self.capacity].copy_(teacher_actions_t)
             self.teacher_valid[: self.capacity].copy_(teacher_valid_t)
+            self.near_miss[: self.capacity].copy_(near_miss_t)
             self.episode_outcome_codes[: self.capacity].copy_(episode_outcome_codes_t)
             self.episode_outcome_valid[: self.capacity].copy_(episode_outcome_valid_t)
             self.next_safe_masks[: self.capacity].copy_(next_safe_masks_t)
             self.next_hunger_ratios[: self.capacity].copy_(next_hunger_ratios_t)
             self.next_state_meta_valid[: self.capacity].copy_(next_state_meta_valid_t)
+            self.aux_target_valid[: self.capacity] = False
             self._assign_max_priority(
                 0,
                 self.capacity,
@@ -377,11 +397,13 @@ class GPUReplayBuffer:
             )
             self.teacher_actions[self.pos:end].copy_(teacher_actions_t)
             self.teacher_valid[self.pos:end].copy_(teacher_valid_t)
+            self.near_miss[self.pos:end].copy_(near_miss_t)
             self.episode_outcome_codes[self.pos:end].copy_(episode_outcome_codes_t)
             self.episode_outcome_valid[self.pos:end].copy_(episode_outcome_valid_t)
             self.next_safe_masks[self.pos:end].copy_(next_safe_masks_t)
             self.next_hunger_ratios[self.pos:end].copy_(next_hunger_ratios_t)
             self.next_state_meta_valid[self.pos:end].copy_(next_state_meta_valid_t)
+            self.aux_target_valid[self.pos:end] = False
         else:
             split = self.capacity - self.pos
             self._write_slice(
@@ -396,11 +418,13 @@ class GPUReplayBuffer:
             )
             self.teacher_actions[self.pos : self.capacity].copy_(teacher_actions_t[:split])
             self.teacher_valid[self.pos : self.capacity].copy_(teacher_valid_t[:split])
+            self.near_miss[self.pos : self.capacity].copy_(near_miss_t[:split])
             self.episode_outcome_codes[self.pos : self.capacity].copy_(episode_outcome_codes_t[:split])
             self.episode_outcome_valid[self.pos : self.capacity].copy_(episode_outcome_valid_t[:split])
             self.next_safe_masks[self.pos : self.capacity].copy_(next_safe_masks_t[:split])
             self.next_hunger_ratios[self.pos : self.capacity].copy_(next_hunger_ratios_t[:split])
             self.next_state_meta_valid[self.pos : self.capacity].copy_(next_state_meta_valid_t[:split])
+            self.aux_target_valid[self.pos : self.capacity] = False
             tail = batch_size - split
             self._write_slice(
                 0,
@@ -414,11 +438,13 @@ class GPUReplayBuffer:
             )
             self.teacher_actions[0:tail].copy_(teacher_actions_t[split:])
             self.teacher_valid[0:tail].copy_(teacher_valid_t[split:])
+            self.near_miss[0:tail].copy_(near_miss_t[split:])
             self.episode_outcome_codes[0:tail].copy_(episode_outcome_codes_t[split:])
             self.episode_outcome_valid[0:tail].copy_(episode_outcome_valid_t[split:])
             self.next_safe_masks[0:tail].copy_(next_safe_masks_t[split:])
             self.next_hunger_ratios[0:tail].copy_(next_hunger_ratios_t[split:])
             self.next_state_meta_valid[0:tail].copy_(next_state_meta_valid_t[split:])
+            self.aux_target_valid[0:tail] = False
 
         # Set max priority for newly inserted positions (handles wrap-around).
         self._assign_max_priority(
@@ -455,6 +481,50 @@ class GPUReplayBuffer:
             self.episode_outcome_codes[idx] = 0
             self.episode_outcome_valid[idx] = False
 
+    def set_food_survival_aux_targets(
+        self,
+        indices: torch.Tensor | list[int],
+        *,
+        food_within_k: torch.Tensor | list[bool],
+        survive_horizon: torch.Tensor | list[bool],
+        target_valid: bool = True,
+    ) -> None:
+        """Stamp delayed food/survival auxiliary labels onto existing transitions."""
+
+        idx = torch.as_tensor(indices, dtype=torch.int64, device=self.device).reshape(-1)
+        if int(idx.numel()) <= 0:
+            return
+        idx = idx[(idx >= 0) & (idx < int(self.capacity))]
+        if int(idx.numel()) <= 0:
+            return
+
+        food_t = torch.as_tensor(food_within_k, dtype=torch.bool, device=self.device).reshape(-1)
+        survive_t = torch.as_tensor(survive_horizon, dtype=torch.bool, device=self.device).reshape(-1)
+        if int(food_t.numel()) != int(idx.numel()) or int(survive_t.numel()) != int(idx.numel()):
+            raise ValueError(
+                "food/survival auxiliary targets must match the number of replay indices"
+            )
+
+        self.food_within_k_labels[idx] = food_t
+        self.survival_horizon_labels[idx] = survive_t
+        self.aux_target_valid[idx] = bool(target_valid)
+
+    def _prepare_near_miss(self, size: int, batch_size: int):
+        """Resolve the near-miss bucket for one sample call.
+
+        Returns ``(count, mask, bucket_size)`` when near-miss replay is active
+        and the bucket is non-empty, otherwise ``(0, None, 0)``.
+        """
+
+        if not (self._use_near_miss_replay and self._near_miss_replay_fraction > 0.0):
+            return 0, None, 0
+        count = min(batch_size, int(round(float(batch_size) * self._near_miss_replay_fraction)))
+        mask = self.near_miss[:size]
+        bucket_size = int(mask.sum().item())
+        if count <= 0 or bucket_size <= 0:
+            return 0, None, 0
+        return count, mask, bucket_size
+
     def sample(self, batch_size: int) -> dict[str, torch.Tensor]:
         """Sample a batch, optionally weighted by PER priorities."""
 
@@ -468,6 +538,9 @@ class GPUReplayBuffer:
         stratified_fraction = 0.0
         bucket_counts: dict[int, int] = {}
         bucket_totals: dict[int, torch.Tensor] = {}
+        near_miss_count = 0
+        near_miss_bucket_size = 0
+        near_miss_bucket_total: torch.Tensor | None = None
 
         def _sample_bucket_uniform(bucket_mask: torch.Tensor, count: int) -> torch.Tensor:
             bucket_indices = torch.nonzero(bucket_mask, as_tuple=False).squeeze(1)
@@ -487,9 +560,18 @@ class GPUReplayBuffer:
         if self._per_alpha <= 0:
             global_count = bs
             parts: list[torch.Tensor] = []
+            near_miss_count, near_miss_mask, near_miss_bucket_size = self._prepare_near_miss(size, bs)
+            if near_miss_mask is not None:
+                sampled = _sample_bucket_uniform(near_miss_mask, near_miss_count)
+                if int(sampled.numel()) > 0:
+                    parts.append(sampled)
+                    near_miss_count = int(sampled.numel())
+                    global_count = max(0, global_count - near_miss_count)
+                else:
+                    near_miss_count = 0
             if self._use_episode_outcome_stratified_replay and self._episode_outcome_replay_fraction > 0.0:
                 global_count, requested = allocate_outcome_counts(
-                    batch_size=bs,
+                    batch_size=global_count,
                     replay_fraction=self._episode_outcome_replay_fraction,
                     shares=self._episode_outcome_shares,
                 )
@@ -517,6 +599,16 @@ class GPUReplayBuffer:
             indices = torch.cat(parts, dim=0) if parts else torch.zeros((0,), dtype=torch.int64, device=self.device)
             global_prob = torch.full((bs,), 1.0 / float(size), dtype=torch.float32, device=self.device)
             proposal = (float(global_count) / float(bs)) * global_prob
+            if near_miss_count > 0 and near_miss_bucket_size > 0:
+                sample_near_miss = self.near_miss.index_select(0, indices)
+                proposal = proposal + torch.where(
+                    sample_near_miss,
+                    torch.full_like(
+                        proposal,
+                        float(near_miss_count) / float(bs * near_miss_bucket_size),
+                    ),
+                    torch.zeros_like(proposal),
+                )
             if bucket_counts:
                 sample_codes = self.episode_outcome_codes.index_select(0, indices)
                 sample_valid = self.episode_outcome_valid.index_select(0, indices)
@@ -550,9 +642,27 @@ class GPUReplayBuffer:
             else:
                 global_count = bs
                 parts = []
+                near_miss_count, near_miss_mask, near_miss_bucket_size = self._prepare_near_miss(size, bs)
+                if near_miss_mask is not None:
+                    near_miss_probs = torch.where(near_miss_mask, probs, torch.zeros_like(probs))
+                    near_miss_bucket_total = near_miss_probs.sum()
+                    if float(near_miss_bucket_total.item()) > 0.0:
+                        sampled = torch.multinomial(
+                            near_miss_probs,
+                            near_miss_count,
+                            replacement=bool(near_miss_bucket_size < near_miss_count),
+                        )
+                        parts.append(sampled)
+                        near_miss_count = int(sampled.numel())
+                        global_count = max(0, global_count - near_miss_count)
+                    else:
+                        near_miss_count = 0
+                        near_miss_bucket_total = None
+                else:
+                    near_miss_count = 0
                 if self._use_episode_outcome_stratified_replay and self._episode_outcome_replay_fraction > 0.0:
                     global_count, requested = allocate_outcome_counts(
-                        batch_size=bs,
+                        batch_size=global_count,
                         replay_fraction=self._episode_outcome_replay_fraction,
                         shares=self._episode_outcome_shares,
                     )
@@ -590,6 +700,13 @@ class GPUReplayBuffer:
                 # Importance-sampling weights use the mixture proposal mass.
                 p_sampled = probs.index_select(0, indices)
                 proposal = (float(global_count) / float(bs)) * (p_sampled / probs_sum)
+                if near_miss_count > 0 and near_miss_bucket_total is not None:
+                    sample_near_miss = self.near_miss.index_select(0, indices)
+                    proposal = proposal + torch.where(
+                        sample_near_miss,
+                        (float(near_miss_count) / float(bs)) * (p_sampled / near_miss_bucket_total),
+                        torch.zeros_like(proposal),
+                    )
                 if bucket_counts:
                     sample_codes = self.episode_outcome_codes.index_select(0, indices)
                     sample_valid = self.episode_outcome_valid.index_select(0, indices)
@@ -608,7 +725,11 @@ class GPUReplayBuffer:
                 weights = torch.exp(log_weights)
 
         stratified_fraction = float(sum(bucket_counts.values())) / float(bs)
-        self.last_sample_stats = {"stratified_sample_fraction": stratified_fraction}
+        near_miss_fraction = float(near_miss_count) / float(bs)
+        self.last_sample_stats = {
+            "stratified_sample_fraction": stratified_fraction,
+            "near_miss_sample_fraction": near_miss_fraction,
+        }
 
         return {
             "obs": self.obs.index_select(0, indices),
@@ -624,6 +745,9 @@ class GPUReplayBuffer:
             "next_safe_masks": self.next_safe_masks.index_select(0, indices),
             "next_hunger_ratios": self.next_hunger_ratios.index_select(0, indices),
             "next_state_meta_valid": self.next_state_meta_valid.index_select(0, indices),
+            "food_within_k_labels": self.food_within_k_labels.index_select(0, indices),
+            "survival_horizon_labels": self.survival_horizon_labels.index_select(0, indices),
+            "aux_target_valid": self.aux_target_valid.index_select(0, indices),
             "weights": weights,
             "indices": indices,
         }

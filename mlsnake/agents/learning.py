@@ -90,6 +90,18 @@ class _DqnLearningMixin:
                 batch.get("next_state_meta_valid", 0),
                 dtype=torch.bool,
             ),
+            "food_within_k_labels": self._replay_tensor(
+                batch.get("food_within_k_labels", 0),
+                dtype=torch.bool,
+            ),
+            "survival_horizon_labels": self._replay_tensor(
+                batch.get("survival_horizon_labels", 0),
+                dtype=torch.bool,
+            ),
+            "aux_target_valid": self._replay_tensor(
+                batch.get("aux_target_valid", 0),
+                dtype=torch.bool,
+            ),
             "weights": self._replay_tensor(batch["weights"], dtype=torch.float32),
             "indices": batch["indices"],
         }
@@ -152,7 +164,10 @@ class _DqnLearningMixin:
         safe_gap_active_samples: int | None = None,
         failure_mode_loss: float | None = None,
         failure_mode_valid_rate: float | None = None,
+        food_survival_aux_loss: float | None = None,
+        food_survival_aux_valid_rate: float | None = None,
         replay_stratified_sample_fraction: float | None = None,
+        replay_near_miss_sample_fraction: float | None = None,
     ) -> None:
         """Log update-level scalar metrics with a consistent schema."""
 
@@ -207,10 +222,28 @@ class _DqnLearningMixin:
                     float(failure_mode_valid_rate),
                     int(self._updates),
                 )
+            if food_survival_aux_loss is not None:
+                self.logger.add_scalar(
+                    "aux/food_survival_loss",
+                    float(food_survival_aux_loss),
+                    int(self._updates),
+                )
+            if food_survival_aux_valid_rate is not None:
+                self.logger.add_scalar(
+                    "aux/food_survival_valid_rate",
+                    float(food_survival_aux_valid_rate),
+                    int(self._updates),
+                )
             if replay_stratified_sample_fraction is not None:
                 self.logger.add_scalar(
                     "replay/stratified_sample_fraction",
                     float(replay_stratified_sample_fraction),
+                    int(self._updates),
+                )
+            if replay_near_miss_sample_fraction is not None:
+                self.logger.add_scalar(
+                    "replay/near_miss_sample_fraction",
+                    float(replay_near_miss_sample_fraction),
                     int(self._updates),
                 )
         except Exception:
@@ -271,6 +304,49 @@ class _DqnLearningMixin:
 
         targets = episode_outcome_codes.to(dtype=torch.int64).reshape(-1)[valid] - 1
         raw_loss = F.cross_entropy(logits[valid], targets, reduction="mean")
+        return raw_loss * weight, float(raw_loss.detach().item()), valid_rate, active_samples
+
+    def _food_survival_aux_terms(
+        self,
+        *,
+        food_logits: torch.Tensor,
+        survival_logits: torch.Tensor,
+        food_within_k_labels: torch.Tensor,
+        survival_horizon_labels: torch.Tensor,
+        aux_target_valid: torch.Tensor,
+    ) -> tuple[torch.Tensor, float | None, float | None, int | None]:
+        """Return the combined food-horizon and survival-horizon auxiliary loss."""
+
+        zero_loss = food_logits.new_zeros(())
+        if not bool(getattr(self.agent_config, "use_food_survival_aux_heads", False)):
+            return zero_loss, None, None, None
+        if int(self.global_step) < int(getattr(self.agent_config, "food_survival_aux_start_step", 10000)):
+            return zero_loss, None, None, None
+
+        weight = float(getattr(self.agent_config, "food_survival_aux_loss_weight", 0.02))
+        if weight <= 0.0:
+            return zero_loss, None, None, None
+
+        valid = aux_target_valid.to(dtype=torch.bool).reshape(-1)
+        n_valid = int(valid.sum().item())
+        valid_rate = float(n_valid) / float(valid.numel()) if int(valid.numel()) > 0 else 0.0
+        active_samples = n_valid
+        if active_samples <= 0:
+            return zero_loss, 0.0, valid_rate, 0
+
+        food_targets = food_within_k_labels.to(dtype=torch.float32).reshape(-1)[valid]
+        survival_targets = survival_horizon_labels.to(dtype=torch.float32).reshape(-1)[valid]
+        food_raw = F.binary_cross_entropy_with_logits(
+            food_logits.reshape(-1)[valid],
+            food_targets,
+            reduction="mean",
+        )
+        survival_raw = F.binary_cross_entropy_with_logits(
+            survival_logits.reshape(-1)[valid],
+            survival_targets,
+            reduction="mean",
+        )
+        raw_loss = 0.5 * (food_raw + survival_raw)
         return raw_loss * weight, float(raw_loss.detach().item()), valid_rate, active_samples
 
     def _safe_gap_penalty_terms(
@@ -416,6 +492,11 @@ class _DqnLearningMixin:
             replay_stratified_sample_fraction=(
                 float(replay_stats.get("stratified_sample_fraction"))
                 if isinstance(replay_stats, dict) and "stratified_sample_fraction" in replay_stats
+                else None
+            ),
+            replay_near_miss_sample_fraction=(
+                float(replay_stats.get("near_miss_sample_fraction"))
+                if isinstance(replay_stats, dict) and "near_miss_sample_fraction" in replay_stats
                 else None
             ),
         )

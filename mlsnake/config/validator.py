@@ -271,6 +271,27 @@ def validate_config(config: Mapping[str, Any]) -> list[str]:
             "(safe_greedy_distill_start_step 必须 >= 0)"
         )
 
+    near_miss_replay_fraction = config.get("near_miss_replay_fraction", 0.20)
+    if not (0.0 <= float(near_miss_replay_fraction) <= 1.0):
+        errors.append(
+            "near_miss_replay_fraction must be in [0, 1] "
+            "(near_miss_replay_fraction 必须在 [0,1] 范围内)"
+        )
+
+    near_miss_gap_threshold = config.get("near_miss_gap_threshold", 0.15)
+    if float(near_miss_gap_threshold) < 0.0:
+        errors.append(
+            "near_miss_gap_threshold must be >= 0 "
+            "(near_miss_gap_threshold 必须 >= 0)"
+        )
+
+    near_miss_hunger_threshold = config.get("near_miss_hunger_threshold", 0.65)
+    if not (0.0 <= float(near_miss_hunger_threshold) <= 1.0):
+        errors.append(
+            "near_miss_hunger_threshold must be in [0, 1] "
+            "(near_miss_hunger_threshold 必须在 [0,1] 范围内)"
+        )
+
     safe_gap_penalty_weight = config.get("safe_gap_penalty_weight", 0.05)
     if float(safe_gap_penalty_weight) < 0.0:
         errors.append(
@@ -304,6 +325,34 @@ def validate_config(config: Mapping[str, Any]) -> list[str]:
         errors.append(
             "failure_mode_aux_start_step must be >= 0 "
             "(failure_mode_aux_start_step 必须 >= 0)"
+        )
+
+    food_survival_aux_loss_weight = config.get("food_survival_aux_loss_weight", 0.02)
+    if float(food_survival_aux_loss_weight) < 0.0:
+        errors.append(
+            "food_survival_aux_loss_weight must be >= 0 "
+            "(food_survival_aux_loss_weight 必须 >= 0)"
+        )
+
+    food_survival_aux_start_step = config.get("food_survival_aux_start_step", 10000)
+    if int(food_survival_aux_start_step) < 0:
+        errors.append(
+            "food_survival_aux_start_step must be >= 0 "
+            "(food_survival_aux_start_step 必须 >= 0)"
+        )
+
+    food_within_k_steps = config.get("food_within_k_steps", 15)
+    if int(food_within_k_steps) < 1:
+        errors.append(
+            "food_within_k_steps must be >= 1 "
+            "(food_within_k_steps 必须 >= 1)"
+        )
+
+    survival_horizon_steps = config.get("survival_horizon_steps", 40)
+    if int(survival_horizon_steps) < 1:
+        errors.append(
+            "survival_horizon_steps must be >= 1 "
+            "(survival_horizon_steps 必须 >= 1)"
         )
 
     use_safety_aware_epsilon = bool(config.get("use_safety_aware_epsilon", False))

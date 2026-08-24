@@ -155,29 +155,46 @@ def safe_greedy_teacher_targets(
     return teacher_actions, teacher_valid.to(torch.bool), stats
 
 
-def safe_greedy_teacher_targets(
+def near_miss_replay_mask(
     *,
     q_values: torch.Tensor,
-    safe_mask: torch.Tensor,
-) -> tuple[torch.Tensor, torch.Tensor, dict[str, float]]:
-    """Return teacher actions for states where greedy is unsafe but fixable."""
+    teacher_actions: torch.Tensor,
+    teacher_valid: torch.Tensor,
+    hunger_ratio: torch.Tensor,
+    gap_threshold: float,
+    hunger_threshold: float,
+) -> torch.Tensor:
+    """Mark greedy-unsafe high-hunger states whose safe/unsafe Q gap is still small."""
 
     _validate_q_values(q_values)
-    safe_mask_t = _coerce_safe_mask(q_values, safe_mask)
-    any_safe = safe_mask_t.any(dim=1)
-    greedy_actions = q_values.argmax(dim=1).to(torch.int64)
-    greedy_safe = safe_mask_t.gather(1, greedy_actions.view(-1, 1)).squeeze(1)
-    teacher_valid = any_safe & (~greedy_safe)
+    teacher_actions_t = torch.as_tensor(
+        teacher_actions,
+        dtype=torch.int64,
+        device=q_values.device,
+    ).reshape(-1)
+    teacher_valid_t = torch.as_tensor(
+        teacher_valid,
+        dtype=torch.bool,
+        device=q_values.device,
+    ).reshape(-1)
+    hunger_ratio_t = torch.as_tensor(
+        hunger_ratio,
+        dtype=torch.float32,
+        device=q_values.device,
+    ).reshape(-1)
+    batch_size = int(q_values.shape[0])
+    if (
+        int(teacher_actions_t.numel()) != batch_size
+        or int(teacher_valid_t.numel()) != batch_size
+        or int(hunger_ratio_t.numel()) != batch_size
+    ):
+        raise ValueError("near-miss metadata batch sizes must match q_values")
 
-    safe_only_q = q_values.masked_fill(~safe_mask_t, float("-inf"))
-    safe_actions = torch.where(
-        any_safe,
-        safe_only_q.argmax(dim=1).to(torch.int64),
-        greedy_actions,
-    )
-    teacher_actions = torch.where(teacher_valid, safe_actions, greedy_actions)
-    stats = summarize_action_safety(q_values=q_values, safe_mask=safe_mask_t)
-    return teacher_actions, teacher_valid.to(torch.bool), stats
+    greedy_actions = q_values.argmax(dim=1)
+    greedy_q = q_values.gather(1, greedy_actions.view(-1, 1)).squeeze(1)
+    teacher_q = q_values.gather(1, teacher_actions_t.view(-1, 1)).squeeze(1)
+    gap = (greedy_q - teacher_q).abs()
+    return teacher_valid_t & (hunger_ratio_t >= float(hunger_threshold)) & (gap <= float(gap_threshold))
 
 
 def update_safety_aware_epsilon(
@@ -338,6 +355,7 @@ __all__ = [
     "log_action_safety_metrics",
     "mask_application_probability",
     "masked_epsilon_greedy_actions",
+    "near_miss_replay_mask",
     "safe_greedy_teacher_targets",
     "summarize_action_safety",
     "update_safety_aware_epsilon",
