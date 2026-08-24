@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 from datetime import datetime
 from typing import Any
 
@@ -52,6 +53,54 @@ def _format_metric(value: float | None, *, digits: int = 2, suffix: str = "") ->
     if value is None:
         return "-"
     return f"{value:.{digits}f}{suffix}"
+
+
+def _iqm(values: list[float]) -> float | None:
+    """Return the interquartile mean for a list of numeric values."""
+
+    if not values:
+        return None
+    sorted_values = sorted(float(v) for v in values)
+    if len(sorted_values) < 4:
+        return float(sum(sorted_values) / len(sorted_values))
+    trim = len(sorted_values) // 4
+    core = sorted_values[trim : len(sorted_values) - trim]
+    return float(sum(core) / len(core))
+
+
+def _median(values: list[float]) -> float | None:
+    if not values:
+        return None
+    values = sorted(float(v) for v in values)
+    mid = len(values) // 2
+    if len(values) % 2 == 1:
+        return float(values[mid])
+    return float((values[mid - 1] + values[mid]) / 2.0)
+
+
+def _numeric_values(rows: list[dict[str, Any]], key: str) -> list[float]:
+    values: list[float] = []
+    for row in rows:
+        value = row.get(key)
+        if value is None:
+            continue
+        try:
+            numeric = float(value)
+        except (TypeError, ValueError):
+            continue
+        if math.isnan(numeric) or math.isinf(numeric):
+            continue
+        values.append(numeric)
+    return values
+
+
+def _seed_group_name(experiment: str) -> str:
+    """Collapse trailing `_seedN` suffixes into one comparable group name."""
+
+    name = str(experiment)
+    name = re.sub(r"_\d{8}-\d{6}_seed\d+$", "", name, flags=re.IGNORECASE)
+    name = re.sub(r"_seed\d+$", "", name, flags=re.IGNORECASE)
+    return name
 
 
 def build_experiment_row(experiment_dir: str) -> dict[str, Any]:
@@ -129,6 +178,7 @@ def build_experiment_row(experiment_dir: str) -> dict[str, Any]:
 
     return {
         "experiment": exp_name,
+        "seed_group": _seed_group_name(exp_name),
         "path": abs_dir,
         "train_late_foods": _nested(training_stats, "episode/foods", "trend", "late_mean"),
         "train_foods_std": _nested(training_stats, "episode/foods", "statistics", "std"),
@@ -152,6 +202,50 @@ def build_experiment_row(experiment_dir: str) -> dict[str, Any]:
         "stability_pass": stability_pass,
         "reasons_ratio": reasons_ratio if isinstance(reasons_ratio, dict) else {},
     }
+
+
+def build_seed_group_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Aggregate same-experiment rows across multiple seeds using robust summaries."""
+
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for row in rows:
+        grouped.setdefault(str(row.get("seed_group") or row["experiment"]), []).append(row)
+
+    summaries: list[dict[str, Any]] = []
+    for group_name, group_rows in grouped.items():
+        summary = {
+            "seed_group": group_name,
+            "num_runs": len(group_rows),
+            "paths": [row["path"] for row in group_rows],
+            "median_eval_avg_foods": _median(_numeric_values(group_rows, "eval_avg_foods")),
+            "iqm_eval_avg_foods": _iqm(_numeric_values(group_rows, "eval_avg_foods")),
+            "median_eval_foods_p10": _median(_numeric_values(group_rows, "eval_foods_p10")),
+            "iqm_eval_foods_p10": _iqm(_numeric_values(group_rows, "eval_foods_p10")),
+            "median_eval_bottom_decile": _median(
+                _numeric_values(group_rows, "eval_foods_bottom_decile_mean")
+            ),
+            "iqm_eval_bottom_decile": _iqm(
+                _numeric_values(group_rows, "eval_foods_bottom_decile_mean")
+            ),
+            "median_eval_std_foods": _median(_numeric_values(group_rows, "eval_std_foods")),
+            "median_safe_uplift_foods": _median(
+                _numeric_values(group_rows, "safe_greedy_uplift_foods")
+            ),
+            "median_starvation_ratio": _median(
+                _numeric_values(group_rows, "starvation_ratio")
+            ),
+        }
+        summaries.append(summary)
+
+    summaries.sort(
+        key=lambda row: (
+            float(row["median_eval_avg_foods"] or float("-inf")),
+            float(row["median_eval_bottom_decile"] or float("-inf")),
+            -float(row["median_eval_std_foods"] or float("inf")),
+        ),
+        reverse=True,
+    )
+    return summaries
 
 
 def _sort_key(row: dict[str, Any]) -> tuple[float, float, float, float, float]:
@@ -189,6 +283,7 @@ def generate_experiment_comparison(
         lines.append("No experiment directories were provided.")
     else:
         winner = rows[0]
+        seed_groups = build_seed_group_rows(rows)
         lines.append(
             f"Best candidate: **{winner['experiment']}** "
             f"(eval_avg_foods={_format_metric(winner['eval_avg_foods'])})"
@@ -232,10 +327,38 @@ def generate_experiment_comparison(
         lines.append("")
         for row in rows:
             lines.append(f"- `{row['experiment']}` -> `{row['path']}`")
+        if any(int(group["num_runs"]) > 1 for group in seed_groups):
+            lines.append("")
+            lines.append("## Seed Groups")
+            lines.append("")
+            lines.append(
+                "| Group | Runs | Median Avg Foods | IQM Avg Foods | Median P10 | IQM P10 | "
+                "Median Bottom10% | IQM Bottom10% | Median Std Foods | Median Safe Uplift | "
+                "Median Starvation |"
+            )
+            lines.append(
+                "|-------|------|------------------|---------------|------------|---------|"
+                "------------------|----------------|------------------|--------------------|"
+                "-------------------|"
+            )
+            for group in seed_groups:
+                lines.append(
+                    f"| {group['seed_group']} | "
+                    f"{int(group['num_runs'])} | "
+                    f"{_format_metric(group['median_eval_avg_foods'])} | "
+                    f"{_format_metric(group['iqm_eval_avg_foods'])} | "
+                    f"{_format_metric(group['median_eval_foods_p10'])} | "
+                    f"{_format_metric(group['iqm_eval_foods_p10'])} | "
+                    f"{_format_metric(group['median_eval_bottom_decile'])} | "
+                    f"{_format_metric(group['iqm_eval_bottom_decile'])} | "
+                    f"{_format_metric(group['median_eval_std_foods'])} | "
+                    f"{_format_metric(group['median_safe_uplift_foods'])} | "
+                    f"{_format_metric(group['median_starvation_ratio'], suffix='%') if group['median_starvation_ratio'] is not None else '-'} |"
+                )
 
     with open(output_path, "w", encoding="utf-8") as handle:
         handle.write("\n".join(lines) + "\n")
     return output_path
 
 
-__all__ = ["build_experiment_row", "generate_experiment_comparison"]
+__all__ = ["build_experiment_row", "build_seed_group_rows", "generate_experiment_comparison"]

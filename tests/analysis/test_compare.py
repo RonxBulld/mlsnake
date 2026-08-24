@@ -2,7 +2,11 @@ from __future__ import annotations
 
 import json
 
-from mlsnake.analysis.compare import build_experiment_row, generate_experiment_comparison
+from mlsnake.analysis.compare import (
+    build_experiment_row,
+    build_seed_group_rows,
+    generate_experiment_comparison,
+)
 
 
 def test_build_experiment_row_reads_training_and_eval_artifacts(tmp_path) -> None:
@@ -234,3 +238,86 @@ def test_generate_experiment_comparison_prefers_stable_candidate_over_higher_mea
 
     assert "Best candidate: **stable**" in report
     assert "| risky | FAIL | 24.00 | 4.10 | 11.00 | 10.00 | - | - | 33.000 | - | 12.00 | - | 2.50 | 25.00% | 1.00% | 74.00% |" in report
+
+
+def test_build_seed_group_rows_aggregates_seed_suffixes() -> None:
+    rows = [
+        {
+            "experiment": "stage14_a0_seed1",
+            "seed_group": "stage14_a0",
+            "path": "/tmp/a0_seed1",
+            "eval_avg_foods": 20.0,
+            "eval_foods_p10": 15.0,
+            "eval_foods_bottom_decile_mean": 14.0,
+            "eval_std_foods": 4.0,
+            "safe_greedy_uplift_foods": 1.0,
+            "starvation_ratio": 5.0,
+        },
+        {
+            "experiment": "stage14_a0_seed2",
+            "seed_group": "stage14_a0",
+            "path": "/tmp/a0_seed2",
+            "eval_avg_foods": 24.0,
+            "eval_foods_p10": 18.0,
+            "eval_foods_bottom_decile_mean": 17.0,
+            "eval_std_foods": 3.0,
+            "safe_greedy_uplift_foods": 0.5,
+            "starvation_ratio": 0.0,
+        },
+    ]
+
+    grouped = build_seed_group_rows(rows)
+
+    assert len(grouped) == 1
+    assert grouped[0]["seed_group"] == "stage14_a0"
+    assert grouped[0]["num_runs"] == 2
+    assert grouped[0]["median_eval_avg_foods"] == 22.0
+    assert grouped[0]["iqm_eval_avg_foods"] == 22.0
+    assert grouped[0]["median_eval_foods_p10"] == 16.5
+
+
+def test_seed_group_name_collapses_timestamped_run_names(tmp_path) -> None:
+    exp_dir = tmp_path / "Stage14_M0_A1_Mainline_Seed2_20260418-210353_seed2"
+    exp_dir.mkdir()
+    (exp_dir / "training_stats.json").write_text("{}", encoding="utf-8")
+    (exp_dir / "eval_summary.json").write_text("{}", encoding="utf-8")
+
+    row = build_experiment_row(str(exp_dir))
+
+    assert row["seed_group"] == "Stage14_M0_A1_Mainline"
+
+
+def test_generate_experiment_comparison_adds_seed_group_section(tmp_path) -> None:
+    for seed, avg in ((1, 20.0), (2, 24.0)):
+        exp_dir = tmp_path / f"stage14_a0_seed{seed}"
+        exp_dir.mkdir()
+        (exp_dir / "training_stats.json").write_text("{}", encoding="utf-8")
+        (exp_dir / "eval_summary.json").write_text(
+            json.dumps(
+                {
+                    "episodes": 20,
+                    "foods": {
+                        "avg": avg,
+                        "std": 4.0,
+                        "p10": avg - 5.0,
+                        "bottom_decile_mean": avg - 6.0,
+                    },
+                    "returns": {"avg": avg + 5.0},
+                    "reasons_ratio": {"starvation": 0.05, "hit_wall": 0.05, "hit_self": 0.90},
+                }
+            ),
+            encoding="utf-8",
+        )
+
+    output_path = tmp_path / "comparison.md"
+    generate_experiment_comparison(
+        [
+            str(tmp_path / "stage14_a0_seed1"),
+            str(tmp_path / "stage14_a0_seed2"),
+        ],
+        str(output_path),
+    )
+    report = output_path.read_text(encoding="utf-8")
+
+    assert "## Seed Groups" in report
+    assert "| stage14_a0 | 2 | 22.00 | 22.00 | 17.00 | 17.00 | 16.00 | 16.00 | 4.00 | - | 5.00% |" in report
