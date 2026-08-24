@@ -50,6 +50,7 @@ Complete reference for `configs/snake_env_default.yaml` parameters.
 - `filters`: Number of filters per conv layer
 - `fc_hidden_sizes`: Hidden layer sizes for MLP backbone
 - `activation`: Activation function (`relu`, `silu`, etc.)
+- `use_coord_channels`: Append normalized XY coordinate channels inside the model encoder
 
 ### QR-DQN Specific
 - `num_quantiles`: Number of quantiles for distributional RL
@@ -93,6 +94,15 @@ Complete reference for `configs/snake_env_default.yaml` parameters.
 - `use_safe_greedy_distill`: Enable auxiliary distillation from the safe-greedy teacher policy
 - `safe_greedy_distill_loss_weight`: Auxiliary distillation loss weight
 - `safe_greedy_distill_start_step`: Global step where distillation starts contributing to training
+- `use_near_miss_replay`: Reserve part of each GPU replay batch for high-hunger teacher-valid near-miss states
+- `near_miss_replay_fraction`: Fraction of each replay batch reserved for near-miss samples
+- `near_miss_gap_threshold`: Maximum safe-vs-unsafe Q-gap for a state to count as near-miss
+- `near_miss_hunger_threshold`: Minimum hunger ratio before near-miss replay becomes active
+- `use_food_survival_aux_heads`: Train latent auxiliary heads for food-within-K and survive-H predictions
+- `food_survival_aux_loss_weight`: Combined loss weight for the food/survival auxiliary heads
+- `food_survival_aux_start_step`: Global step where the food/survival auxiliary loss starts contributing
+- `food_within_k_steps`: Horizon K for the food-within-K auxiliary target
+- `survival_horizon_steps`: Horizon H for the survive-H auxiliary target
 - `use_safety_aware_epsilon`: Enable EMA-based safety-aware epsilon boosting without masking
 - `safety_epsilon_trigger_rate`: EMA threshold for `greedy_unsafe_rate` before extra epsilon starts
 - `safety_epsilon_boost`: Maximum extra epsilon span applied above the trigger threshold
@@ -145,7 +155,7 @@ Agent-side penalties for poor episodes (applied late in training):
 ## Vectorized Environments
 
 - `num_envs`: Number of parallel environments
-- `vector_backend`: `async` or `sync`
+- `vector_backend`: `gpu` for the supported training path (`cpu` / `auto` remain evaluation-only concepts)
 - `vector_shared_memory`: Use shared memory for observations
 
 ## Logging and Visualization
