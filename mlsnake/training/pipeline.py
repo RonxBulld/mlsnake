@@ -8,6 +8,7 @@ import sys
 from mlsnake.agents.factory import build_agent
 from mlsnake.config.env_config import load_config
 from mlsnake.config.train_config import default_food_curve_path, resolve_train_config_path
+from mlsnake.config.validator import validate_replay_stamping_capacity
 from mlsnake.utils.logging import build_logger
 from mlsnake.utils.matplotlib_setup import setup_headless_matplotlib
 from mlsnake.utils.runtime import configure_torch_threads, set_global_seeds
@@ -52,6 +53,8 @@ def _ensure_gpu_native_training_config(config) -> None:
         errors.append("num_envs must be > 1 for GPU-native vectorized training")
     if bool(config.visualizer.enable_training_visualizer):
         errors.append("enable_training_visualizer must be false for GPU-native training")
+
+    errors.extend(validate_replay_stamping_capacity(config.flatten()))
 
     if errors:
         raise RuntimeError(

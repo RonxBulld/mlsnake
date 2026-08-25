@@ -302,9 +302,16 @@ class _DqnLearningMixin:
         if active_samples <= 0:
             return logits.sum() * 0.0, 0.0, valid_rate, 0
 
-        targets = episode_outcome_codes.to(dtype=torch.int64).reshape(-1)[valid] - 1
-        raw_loss = F.cross_entropy(logits[valid], targets, reduction="mean")
-        return raw_loss * weight, float(raw_loss.detach().item()), valid_rate, active_samples
+        codes = episode_outcome_codes.to(dtype=torch.int64).reshape(-1)[valid]
+        # Replay outcome codes are 1=hit_wall, 2=hit_self, 3=starvation; the
+        # 3-class head has no slot for e.g. time_limit(4). Drop out-of-range
+        # labels defensively so a future code path cannot crash cross_entropy.
+        in_range = (codes >= 1) & (codes <= 3)
+        if not bool(in_range.any()):
+            return logits.sum() * 0.0, 0.0, valid_rate, int(active_samples)
+        targets = codes[in_range] - 1
+        raw_loss = F.cross_entropy(logits[valid][in_range], targets, reduction="mean")
+        return raw_loss * weight, float(raw_loss.detach().item()), valid_rate, int(active_samples)
 
     def _food_survival_aux_terms(
         self,

@@ -2,7 +2,11 @@
 
 import pytest
 
-from mlsnake.config.validator import ensure_valid_config, validate_config
+from mlsnake.config.validator import (
+    ensure_valid_config,
+    validate_config,
+    validate_replay_stamping_capacity,
+)
 
 
 def test_valid_config_passes():
@@ -219,6 +223,44 @@ def test_episode_outcome_replay_requires_positive_share_mass_when_enabled() -> N
     )
 
     assert any("share" in err or "shares" in err for err in errors)
+
+
+def test_buffer_too_small_for_episode_stamping_when_features_enabled() -> None:
+    errors = validate_replay_stamping_capacity(
+        {
+            "buffer_size": 1000,
+            "num_envs": 256,
+            "max_episode_steps": 500,
+            "use_episode_outcome_stratified_replay": True,
+        }
+    )
+
+    assert any("buffer_size" in err and "num_envs" in err for err in errors)
+
+
+def test_buffer_capacity_not_policed_when_stamping_disabled() -> None:
+    errors = validate_replay_stamping_capacity(
+        {
+            "buffer_size": 1000,
+            "num_envs": 256,
+            "max_episode_steps": 500,
+        }
+    )
+
+    assert not any("num_envs * max_episode_steps" in err for err in errors)
+
+
+def test_buffer_capacity_ok_when_large_enough_for_fleet() -> None:
+    errors = validate_replay_stamping_capacity(
+        {
+            "buffer_size": 200000,
+            "num_envs": 256,
+            "max_episode_steps": 500,
+            "use_failure_mode_aux_head": True,
+        }
+    )
+
+    assert len(errors) == 0
 
 
 def test_episode_outcome_replay_requires_nstep_one() -> None:

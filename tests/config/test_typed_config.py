@@ -94,6 +94,21 @@ def test_load_config_returns_sectioned_contract_for_yaml_file(tmp_path) -> None:
     assert config.runtime.seed == 9
 
 
+def test_load_config_partial_yaml_inherits_mainline_defaults(tmp_path) -> None:
+    cfg = tmp_path / "partial.yaml"
+    cfg.write_text('project_name: "Partial_Minimal"\n', encoding="utf-8")
+
+    config = load_config(str(cfg))
+
+    # Keys omitted by a partial YAML inherit the committed mainline config
+    # (overlaid by load_config), not the stale schema defaults (dqn / narrow
+    # / relu / 51 quantiles).
+    assert config.agent.algo == "qrdqn"
+    assert config.agent.filters == (32, 64, 64)
+    assert config.agent.num_quantiles == 31
+    assert config.agent.use_noisy is True
+
+
 def test_with_overrides_revalidates_updates() -> None:
     config = parse_config(_valid_flat_config())
 

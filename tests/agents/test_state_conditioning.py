@@ -76,3 +76,22 @@ def test_resolve_effective_n_step_switches_per_state() -> None:
     )
 
     assert torch.equal(effective_n, torch.tensor([5, 1, 1], dtype=torch.int64))
+
+
+def test_qrdqn_cvar_values_floors_alpha_below_min_quantile() -> None:
+    dist = torch.tensor(
+        [
+            [
+                [0.0, 0.0, 0.0, 10.0],
+                [4.0, 4.0, 4.0, 4.0],
+                [1.0, 1.0, 1.0, 9.0],
+            ]
+        ],
+        dtype=torch.float32,
+    )
+    # N=4 → taus=[0.125,0.375,0.625,0.875], min_tau=0.125. An alpha below the
+    # smallest expressible quantile must collapse onto the lowest quantile
+    # (conservative tail), NOT silently degrade to the risk-neutral mean.
+    q = qrdqn_cvar_values(dist, 0.05)
+
+    assert torch.allclose(q[0], torch.tensor([0.0, 4.0, 1.0], dtype=torch.float32))

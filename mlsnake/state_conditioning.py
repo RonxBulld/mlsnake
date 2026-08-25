@@ -254,7 +254,10 @@ def qrdqn_cvar_values(
             "cvar_alpha batch mismatch: "
             f"expected {batch_size}, got {int(alpha.numel())}"
         )
-    alpha = alpha.clamp_(1e-3, 1.0)
+    # Floor alpha at the smallest expressible quantile: below min_tau the
+    # taus<=alpha mask is empty and the zero-row fallback would silently
+    # return the risk-neutral mean instead of the intended conservative tail.
+    alpha = alpha.clamp(min=float(taus.min().item()), max=1.0)
     if bool(torch.all(alpha >= 1.0)):
         return dist.mean(dim=-1)
 

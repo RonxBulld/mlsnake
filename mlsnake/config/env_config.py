@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+from pathlib import Path
 from typing import Any, Dict, Mapping
 
 from .schema import SnakeConfig
@@ -84,7 +85,24 @@ def parse_config(config: Mapping[str, Any] | SnakeConfig | Any) -> SnakeConfig:
     return SnakeConfig.from_mapping(raw)
 
 
+def _default_config_dict() -> Dict[str, Any]:
+    """Parse the committed mainline config to serve as a merge baseline.
+
+    Keys omitted by a target YAML inherit the mainline values here instead of
+    the schema dataclass defaults, which are still tuned for the older
+    Dueling-DQN family. A missing base file degrades to ``{}`` (legacy
+    behaviour: the target YAML is used as-is).
+    """
+
+    base_path = Path(__file__).resolve().parents[2] / DEFAULT_CONFIG_PATH
+    if not base_path.is_file():
+        return {}
+    return read_simple_yaml(str(base_path))
+
+
 def load_config(path: str) -> SnakeConfig:
     """Read, validate, and type a flat project config file."""
 
-    return parse_config(read_simple_yaml(path))
+    base = _default_config_dict()
+    overrides = read_simple_yaml(path)
+    return parse_config({**base, **overrides})

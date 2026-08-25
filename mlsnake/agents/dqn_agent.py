@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
+import logging
+
 import numpy as np
 import torch
 import torch.nn as nn
@@ -14,6 +16,8 @@ from mlsnake.models import DuelingDQN
 from mlsnake.replay import GPUReplayBuffer, PrioritizedReplayBuffer
 
 from .learning import _DqnLearningMixin
+
+_LOG = logging.getLogger(__name__)
 
 
 def _resolve_agent_specs(
@@ -205,6 +209,23 @@ class SnakePerDuelingDDQNAgent(_DqnLearningMixin):
                 ),
             )
         else:
+            unsupported_cpu_flags = [
+                name
+                for name, enabled in (
+                    ("use_near_miss_replay", bool(self.agent_config.use_near_miss_replay)),
+                    (
+                        "use_food_survival_aux_heads",
+                        bool(self.agent_config.use_food_survival_aux_heads),
+                    ),
+                )
+                if enabled
+            ]
+            if unsupported_cpu_flags:
+                raise NotImplementedError(
+                    "CPU PrioritizedReplayBuffer does not store near-miss or "
+                    "food/survival aux metadata; these features require the GPU "
+                    "replay buffer. Offending flags: " + ", ".join(unsupported_cpu_flags)
+                )
             self.buffer = PrioritizedReplayBuffer(
                 capacity=int(self.agent_config.buffer_size),
                 obs_shape=(c, h, w),
@@ -306,7 +327,9 @@ class SnakePerDuelingDDQNAgent(_DqnLearningMixin):
         try:
             self.online.reset_noise()
         except Exception:
-            pass
+            _LOG.warning(
+                "NoisyNet noise resample failed; continuing with stale noise buffers"
+            )
 
     def _current_tau(self) -> float:
         if self.tau_warmup_value is not None and int(self.global_step) < int(self.tau_warmup_steps):

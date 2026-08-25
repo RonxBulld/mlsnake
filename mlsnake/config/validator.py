@@ -499,3 +499,33 @@ def ensure_valid_config(config: Mapping[str, Any]) -> None:
         return
     bullet_list = "\n".join(f"- {item}" for item in errors)
     raise ValueError(f"Invalid training config:\n{bullet_list}")
+
+
+def validate_replay_stamping_capacity(config: Mapping[str, Any]) -> list[str]:
+    """Check buffer capacity can hold the transitions a single episode may touch.
+
+    Episode-outcome / aux labels are stamped at episode end onto replay slots.
+    If ``num_envs * max_episode_steps`` exceeds ``buffer_size`` the ring can
+    wrap mid-episode and the labels land on unrelated newer transitions, so the
+    fleet's in-flight budget must fit inside the buffer. Kept out of the generic
+    config validator on purpose: unit/smoke configs use small buffers but never
+    train, while real training entry validates this explicitly.
+    """
+
+    if not (
+        bool(config.get("use_episode_outcome_stratified_replay", False))
+        or bool(config.get("use_failure_mode_aux_head", False))
+        or bool(config.get("use_food_survival_aux_heads", False))
+    ):
+        return []
+    buffer_size = int(config.get("buffer_size", 50000))
+    min_capacity = int(config.get("num_envs", 256)) * int(
+        config.get("max_episode_steps", 500)
+    )
+    if buffer_size >= min_capacity:
+        return []
+    return [
+        f"buffer_size ({buffer_size}) must be >= num_envs * max_episode_steps "
+        f"({min_capacity}) when episode-outcome/aux heads are enabled "
+        "(开启 episode-outcome/aux 头时 buffer_size 必须足够大以避免环覆盖)"
+    ]

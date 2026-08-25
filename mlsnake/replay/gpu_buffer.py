@@ -719,7 +719,7 @@ class GPUReplayBuffer:
                                 (float(sampled_count) / float(bs)) * (p_sampled / bucket_total),
                                 torch.zeros_like(proposal),
                             )
-                proposal = torch.clamp(proposal, min=1e-12)
+                proposal = torch.clamp(proposal, min=1e-12, max=1.0)
                 log_weights = -beta * torch.log(float(size) * proposal)
                 log_weights -= log_weights.max()
                 weights = torch.exp(log_weights)
@@ -775,4 +775,12 @@ class GPUReplayBuffer:
                 r = torch.pow(r, self._recency_power)
             values = values * (1.0 + self._recency_bias * (2.0 * r - 1.0))
         values = values * self.priority_scales[idx]
-        self._priorities[idx] = values
+        if idx.numel() > 0:
+            # Batch indices can repeat; max-reduce duplicates to mirror the CPU
+            # buffer's np.unique + np.maximum.at semantics.
+            unique_idx, inverse = torch.unique(idx, return_inverse=True)
+            reduced = torch.zeros(
+                unique_idx.numel(), dtype=values.dtype, device=self.device
+            )
+            reduced.scatter_reduce_(0, inverse, values, reduce="amax")
+            self._priorities[unique_idx] = reduced

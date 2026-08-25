@@ -35,6 +35,37 @@ def test_failure_mode_aux_terms_ignore_unlabeled_rows() -> None:
     assert active == 2
 
 
+def test_failure_mode_aux_terms_ignore_out_of_range_code() -> None:
+    agent = _DummyFailureAuxAgent(enabled=True, start_step=0, weight=0.05, global_step=10)
+
+    scaled, raw, valid_rate, active = agent._failure_mode_aux_terms(
+        logits=torch.tensor([[5.0, 0.0, 0.0], [0.0, 5.0, 0.0], [0.0, 0.0, 5.0]]),
+        episode_outcome_codes=torch.tensor([4, 1, 3], dtype=torch.int64),
+        episode_outcome_valid=torch.ones((3,), dtype=torch.bool),
+    )
+
+    # time_limit code=4 is out of the 3-class head's range; it must be dropped
+    # without crashing cross_entropy while the valid codes still contribute.
+    assert float(scaled.item()) > 0.0
+    assert raw is not None and raw > 0.0
+    assert valid_rate == pytest.approx(1.0)
+    assert active == 3
+
+
+def test_failure_mode_aux_terms_all_out_of_range_returns_zero() -> None:
+    agent = _DummyFailureAuxAgent(enabled=True, start_step=0, weight=0.05, global_step=10)
+
+    scaled, raw, valid_rate, active = agent._failure_mode_aux_terms(
+        logits=torch.zeros((2, 3), dtype=torch.float32),
+        episode_outcome_codes=torch.tensor([4, 4], dtype=torch.int64),
+        episode_outcome_valid=torch.ones((2,), dtype=torch.bool),
+    )
+
+    assert float(scaled.item()) == pytest.approx(0.0)
+    assert raw is not None and raw == pytest.approx(0.0)
+    assert active == 2
+
+
 def test_failure_mode_aux_terms_respect_start_step_gate() -> None:
     agent = _DummyFailureAuxAgent(enabled=True, start_step=100, weight=0.05, global_step=10)
 

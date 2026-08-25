@@ -292,6 +292,34 @@ def test_stratified_sampling_falls_back_when_bucket_is_too_small(device: torch.d
 
 
 @pytest.mark.parametrize("device", _devices())
+def test_update_priorities_duplicate_indices_take_max(device: torch.device) -> None:
+    obs_shape = (4, 4, 4)
+    buf = GPUReplayBuffer(capacity=16, obs_shape=obs_shape, device=device, per_alpha=0.6)
+    obs = _make_obs(3, obs_shape, device)
+    next_obs = (obs + 1).to(torch.uint8)
+    actions = torch.zeros((3,), dtype=torch.int64, device=device)
+    rewards = torch.zeros((3,), dtype=torch.float32, device=device)
+    dones = torch.zeros((3,), dtype=torch.bool, device=device)
+    discounts = torch.full((3,), 0.99, dtype=torch.float32, device=device)
+    buf.add_batch(obs, actions, rewards, next_obs, dones, discounts)
+
+    indices = torch.tensor([0, 0, 1], dtype=torch.int64, device=device)
+    td_errors = torch.tensor([0.1, 0.7, 0.2], dtype=torch.float32, device=device)
+    buf.update_priorities(indices, td_errors)
+
+    expected_0 = (0.7 + 1e-6) ** 0.6
+    expected_1 = (0.2 + 1e-6) ** 0.6
+    assert torch.allclose(
+        buf._priorities[0], torch.tensor([expected_0], device=device, dtype=buf._priorities.dtype),
+        atol=1e-6,
+    )
+    assert torch.allclose(
+        buf._priorities[1], torch.tensor([expected_1], device=device, dtype=buf._priorities.dtype),
+        atol=1e-6,
+    )
+
+
+@pytest.mark.parametrize("device", _devices())
 def test_recency_bias_prefers_newer_samples(device: torch.device) -> None:
     """Strong GPU recency bias should prefer newly inserted samples."""
 

@@ -627,6 +627,8 @@ def train_gpu_vector_env(
     episode_replay_records = [[] for _ in range(n_envs)] if track_episode_replay_records else None
 
     try:
+        # running_steps is a batch-aligned upper bound: the last batch always
+        # runs to completion, overshooting the target by < num_envs steps.
         while int(agent.global_step) < int(total_env_steps):
             if _stop_event.is_set():
                 break
@@ -693,9 +695,11 @@ def train_gpu_vector_env(
                 n_safe = _count_safe_actions(tenv, head_y, head_x)
                 if prev_n_safe is not None:
                     delta = (n_safe - prev_n_safe).float()
-                    reset_mask = infos.get("reset_mask")
-                    if reset_mask is not None:
-                        delta = torch.where(reset_mask.bool(), torch.zeros_like(delta), delta)
+                    # step() auto-resets finished envs before returning, so the
+                    # post-step n_safe is measured on the new episode's snake;
+                    # zero the delta for any env that ended this batch
+                    # (includes truncated envs, which are auto-reset too).
+                    delta = torch.where(episode_ends, torch.zeros_like(delta), delta)
                     loss_factor = torch.ones_like(delta)
                     if safety_margin_length_scale > 0:
                         body_occ_ratio = (
