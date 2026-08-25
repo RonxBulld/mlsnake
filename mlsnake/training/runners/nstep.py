@@ -205,7 +205,7 @@ def batched_nstep_return(
                 "requested_n batch mismatch: "
                 f"expected {batch_size}, got {int(requested_n_t.numel())}"
             )
-        requested_n_t = requested_n_t.clamp_(1, n_step)
+        requested_n_t = requested_n_t.clamp(1, n_step)
 
     # n=1 is the critical path today, so keep the fast path obvious and cheap.
     if n_step == 1:

@@ -469,9 +469,12 @@ def _emit_batched_nstep_replay(
     env_id_batches: list[torch.Tensor] = []
 
     for start_idx in range(n_step):
-        requested_n = state["requested_n"][start_idx].clamp_(1, start_idx + 1)
+        # Never rewrite the persistent per-slot horizon; only the emit decision
+        # and the return computation may use a clamped copy of it.
+        desired = state["requested_n"][start_idx]
+        requested_n = desired.clamp(1, start_idx + 1)
         emit_mask = (counts > start_idx) & (
-            episode_ends | (requested_n == (start_idx + 1))
+            episode_ends | (desired == (start_idx + 1))
         )
         if not bool(emit_mask.any()):
             continue
